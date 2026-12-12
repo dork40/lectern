@@ -48,3 +48,19 @@ def test_server_serves_only_registered_files_with_ranges(tmp_path):
             urllib.request.urlopen(url)                            # revoked after clear()
     finally:
         server.shutdown()
+
+
+def test_server_binds_to_the_cast_interface_without_cors(tmp_path):
+    f = tmp_path / "book.mp3"
+    f.write_bytes(b"x" * 10)
+    server = MediaServer(port=0)
+    try:
+        url = server.url(str(f), "127.0.0.1")
+        assert server.httpd.server_address[0] == "127.0.0.1"
+        with urllib.request.urlopen(url) as r:
+            assert "Access-Control-Allow-Origin" not in r.headers
+        server.clear()   # what stopping a cast session does
+        with pytest.raises(urllib.error.HTTPError):
+            urllib.request.urlopen(url)
+    finally:
+        server.shutdown()

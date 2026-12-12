@@ -167,7 +167,6 @@ class MediaServer:
                 self.send_response(206 if rng else 200)
                 self.send_header("Content-Type", content_type(path))
                 self.send_header("Accept-Ranges", "bytes")
-                self.send_header("Access-Control-Allow-Origin", "*")
                 self.send_header("Content-Length", str(end - start + 1))
                 if rng:
                     self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
@@ -191,7 +190,6 @@ class MediaServer:
                 path, start, rate, effects = spec
                 self.send_response(200)
                 self.send_header("Content-Type", "audio/mpeg")
-                self.send_header("Access-Control-Allow-Origin", "*")
                 self.send_header("Connection", "close")
                 # DLNA renderers want these to accept a live (non-seekable) stream
                 self.send_header("transferMode.dlna.org", "Streaming")
@@ -208,14 +206,30 @@ class MediaServer:
                 except OSError as e:
                     log.warning("stream failed: %s", e)
 
+        self._handler = Handler
+        self._port = port
+        self.host = None
+        self.httpd = None
+        # loopback until a session asks for a URL; then only the LAN address used for casting
+        self.bind("127.0.0.1")
+
+    def bind(self, host_ip):
+        """Listen on ``host_ip`` only (the interface on the route to the cast device)."""
+        if host_ip == self.host:
+            return
+        want = self.httpd.server_address[1] if self.httpd else self._port
         try:
-            self.httpd = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+            httpd = ThreadingHTTPServer((host_ip, want), self._handler)
         except OSError:
-            log.warning("port %d busy; using a random port (a firewall rule for %d won't apply)", port, port)
-            self.httpd = ThreadingHTTPServer(("0.0.0.0", 0), Handler)
-        self.httpd.daemon_threads = True
-        self.port = self.httpd.server_address[1]
-        threading.Thread(target=self.httpd.serve_forever, daemon=True, name="cast-http").start()
+            log.warning("port %d busy; using a random port (a firewall rule for %d won't apply)", want, want)
+            httpd = ThreadingHTTPServer((host_ip, 0), self._handler)
+        httpd.daemon_threads = True
+        old, self.httpd, self.host = self.httpd, httpd, host_ip
+        self.port = httpd.server_address[1]
+        threading.Thread(target=httpd.serve_forever, daemon=True, name="cast-http").start()
+        if old is not None:
+            old.shutdown()
+            old.server_close()
 
     def register(self, path):
         for token, p in self._files.items():
@@ -232,11 +246,13 @@ class MediaServer:
 
     def stream_url(self, path, host_ip, start=0.0, rate=1.0, effects=None):
         """A one-off MP3 stream of ``path`` from ``start`` seconds at ``rate``."""
+        self.bind(host_ip)
         token = secrets.token_urlsafe(18) + ".mp3"
         self._streams[token] = (path, float(start), float(rate), effects)
         return f"http://{host_ip}:{self.port}/stream/{token}"
 
     def url(self, path, host_ip):
+        self.bind(host_ip)
         return f"http://{host_ip}:{self.port}/media/{self.register(path)}"
 
     def shutdown(self):

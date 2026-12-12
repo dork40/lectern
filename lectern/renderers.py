@@ -122,6 +122,7 @@ class StreamSession:
         self._stop.set()
         self._submit(self._device_stop)
         self._pool.shutdown(wait=False)
+        self.server.clear()   # the device's URLs stop working once casting stops
 
     # -- helpers
     def _submit(self, fn, *args):

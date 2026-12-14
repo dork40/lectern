@@ -188,6 +188,16 @@ def build_book(c: Candidate):
     if not narrator and composer and composer.casefold() != author.casefold():
         narrator = composer
 
+    side = metadata.find_chapters_file(c.files[0], c.exclusive_dir) if c.kind == "file" else None
+    if c.kind == "file" and infos:
+        # A chapters file beside the book wins over the tags (embedded MP3 marks can drift by
+        # minutes); otherwise bare "Chapter N" marks get credits named and renumbered.
+        fixed = metadata.read_chapters_file(side) if side else []
+        if len(fixed) >= 2:
+            infos[0].chapters = metadata.clean_chapters(fixed, infos[0].duration)
+        else:
+            infos[0].chapters = metadata.name_credits(infos[0].chapters, infos[0].duration)
+
     tracks, chapters, offset = [], [], 0.0
     for i in infos:
         stem = Path(i.path).stem
@@ -215,7 +225,7 @@ def build_book(c: Candidate):
         "series_index": tag("series_index") or suffix_index or guess.get("series_index") or "",
         "year": (tag("year") or guess.get("year") or "")[:4],
         "duration": offset, "tracks": tracks, "chapters": chapter_objs,
-        "signature": signature(c.files),
+        "signature": signature(c.files + ([side] if side else [])),
         "fingerprint": fingerprint(c.files),
     }
     data.update(_find_cover(c, infos))

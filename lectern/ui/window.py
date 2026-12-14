@@ -267,6 +267,10 @@ class MainWindow(Adw.ApplicationWindow):
             self.library.filters.set_active_name(name)
         if view == "nowplaying":
             self.open_now_playing()
+        elif view == "fx":
+            self.open_now_playing()
+            GLib.timeout_add(800, lambda: self.now_playing.audio_button.popup() and False)
+            self._dev_target = self.now_playing.audio_button.get_popover()
         elif view.startswith("book:"):
             self._with_book(self._dev_book_id(view[5:]), self.show_book)
         elif view == "sleep":
@@ -290,8 +294,9 @@ class MainWindow(Adw.ApplicationWindow):
         return next((b.id for b in self.app.db.all_books() if ref.casefold() in b.title.casefold()), -1)
 
     def _dev_capture(self):
-        w, h = self.get_width(), self.get_height()
-        paintable = Gtk.WidgetPaintable.new(self)
+        target = getattr(self, "_dev_target", None) or self
+        w, h = target.get_width(), target.get_height()
+        paintable = Gtk.WidgetPaintable.new(target)
         snap = Gtk.Snapshot()
         paintable.snapshot(snap, w, h)
         node = snap.to_node()

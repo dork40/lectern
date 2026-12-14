@@ -1,7 +1,7 @@
 """Small widgets shared by the library header and the now-playing view."""
 from gi.repository import Adw, GLib, Gtk
 
-from ..audiofx import EffectSettings
+from ..audiofx import EQ_LABELS, PITCH_RANGE, TONE_RANGE, EffectSettings
 from ..util import format_time
 
 SPEED_PRESETS = (0.8, 1.0, 1.25, 1.5, 1.75, 2.0)
@@ -165,11 +165,83 @@ class AudioButton(Gtk.MenuButton):
             row.connect("notify::active", self._changed)
             group.append(row)
         box.append(group)
-        pop.set_child(box)
+
+        # Tone: pitch, bass, treble and a six-band equalizer (as on Lectern for Android)
+        tone_head = Gtk.Box(spacing=6, margin_top=12)
+        tone_head.append(Gtk.Label(label="Tone", xalign=0, hexpand=True, css_classes=["heading"]))
+        self.reset_tone = Gtk.Button(label="Reset", css_classes=["flat"], valign=Gtk.Align.CENTER)
+        self.reset_tone.connect("clicked", self._on_reset_tone)
+        tone_head.append(self.reset_tone)
+        box.append(tone_head)
+        self._syncing = True
+        self.pitch = self._tone_slider(box, "Pitch", "Deeper or higher voice, same speed",
+                                       -PITCH_RANGE, PITCH_RANGE, 0.5, self._fmt_pitch)
+        self.bass = self._tone_slider(box, "Bass", None, -TONE_RANGE, TONE_RANGE, 1, self._fmt_db)
+        self.treble = self._tone_slider(box, "Treble", None, -TONE_RANGE, TONE_RANGE, 1, self._fmt_db)
+        eq_group = Gtk.ListBox(css_classes=["boxed-list"], selection_mode=Gtk.SelectionMode.NONE, margin_top=10)
+        self.eq_on = Adw.SwitchRow(title="Equalizer", subtitle="Six bands, tuned to your ears or headphones")
+        self.eq_on.connect("notify::active", self._changed)
+        eq_group.append(self.eq_on)
+        box.append(eq_group)
+        self.eq_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.eq = [self._tone_slider(self.eq_box, label, None, -TONE_RANGE, TONE_RANGE, 1, self._fmt_db,
+                                     compact=True) for label in EQ_LABELS]
+        box.append(self.eq_box)
+
+        scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True,
+                                    max_content_height=620, child=box)
+        pop.set_child(scroll)
         self.set_popover(pop)
         self._syncing = False
         app.player.connect("book-changed", lambda *_: self._sync())
         self._sync()
+
+    def _tone_slider(self, box, title, detail, lo, hi, step, fmt, compact=False):
+        head = Gtk.Box(spacing=6, margin_top=2 if compact else 8)
+        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
+        text.append(Gtk.Label(label=title, xalign=0, css_classes=["caption"] if compact else []))
+        if detail:
+            text.append(Gtk.Label(label=detail, xalign=0, css_classes=["caption", "dim-label"]))
+        head.append(text)
+        value = Gtk.Label(css_classes=["numeric", "dim-label"], valign=Gtk.Align.CENTER)
+        head.append(value)
+        box.append(head)
+        scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, lo, hi, step)
+        scale.set_draw_value(False)
+        scale.set_digits(1 if step < 1 else 0)
+        scale.add_mark(0, Gtk.PositionType.BOTTOM, None)
+        scale.set_has_origin(False)   # centred controls: no fill from the left end
+        scale.value_label = value
+        scale.fmt = fmt
+
+        def changed(s):
+            snapped = round(s.get_value() / step) * step
+            if abs(snapped - s.get_value()) > 1e-6:
+                s.set_value(snapped)   # re-enters with the snapped value
+                return
+            s.value_label.set_label(s.fmt(snapped))
+            self._changed()
+        scale.connect("value-changed", changed)
+        box.append(scale)
+        return scale
+
+    @staticmethod
+    def _fmt_db(v):
+        v = int(round(v))
+        return "0 dB" if v == 0 else f"{v:+d} dB"
+
+    @staticmethod
+    def _fmt_pitch(v):
+        if abs(v) < 0.01:
+            return "Natural"
+        return f"{v:+.0f} st" if float(v).is_integer() else f"{v:+.1f} st"
+
+    def _on_reset_tone(self, *_):
+        self._syncing = True
+        for s in (self.pitch, self.bass, self.treble, *self.eq):
+            s.set_value(0)
+        self._syncing = False
+        self._changed()
 
     def _sync(self):
         settings, per_book = self.app.effects_for(self.app.player.book)
@@ -177,6 +249,16 @@ class AudioButton(Gtk.MenuButton):
         self.boost.set_value(settings.boost * 100)
         self.clarity.set_active(settings.voice_clarity)
         self.night.set_active(settings.night_mode)
+        self.pitch.set_value(settings.pitch)
+        self.bass.set_value(settings.bass)
+        self.treble.set_value(settings.treble)
+        self.eq_on.set_active(settings.eq_on)
+        for s, g in zip(self.eq, settings.eq):
+            s.set_value(g)
+        for s in (self.pitch, self.bass, self.treble, *self.eq):
+            s.value_label.set_label(s.fmt(s.get_value()))
+        self.eq_box.set_visible(settings.eq_on)
+        self.reset_tone.set_visible(not settings.tone_neutral)
         self.per_book.set_active(per_book)
         self.per_book.set_sensitive(self.app.player.book is not None)
         self._syncing = False
@@ -193,8 +275,12 @@ class AudioButton(Gtk.MenuButton):
         if self._syncing:
             return
         settings = EffectSettings(boost=self.boost.get_value() / 100, voice_clarity=self.clarity.get_active(),
-                                  night_mode=self.night.get_active())
+                                  night_mode=self.night.get_active(), pitch=round(self.pitch.get_value() * 2) / 2,
+                                  bass=int(round(self.bass.get_value())), treble=int(round(self.treble.get_value())),
+                                  eq=tuple(int(round(s.get_value())) for s in self.eq), eq_on=self.eq_on.get_active())
         self.app.set_effects(settings, self.per_book.get_active())
+        self.eq_box.set_visible(settings.eq_on)
+        self.reset_tone.set_visible(not settings.tone_neutral)
         self._update_label(settings)
 
 

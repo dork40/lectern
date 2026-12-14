@@ -5,7 +5,7 @@ from pathlib import Path
 
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, PangoCairo
 
-from .. import covers, stats
+from .. import covers, stats, themes
 from ..sleeptimer import PRESETS
 from ..util import run_in_thread
 from .cover import CoverImage, TEXTURES
@@ -449,6 +449,23 @@ class PreferencesDialog(Adw.PreferencesDialog):
             sleep.add(_switch("Screen and Keyboard Light Off When Timer Starts", None, s("sleep_screen_off"),
                               lambda v: setv("sleep_screen_off", v)))
         page.add(sleep)
+        look = Adw.PreferencesGroup(title="Appearance")
+        choices = [("system", "System", "Follow your desktop's light/dark and accent colour")] + \
+            [(t.id, t.name, t.blurb) for t in themes.PALETTES]
+        theme_row = Adw.ComboRow(title="Theme", model=Gtk.StringList.new([c[1] for c in choices]))
+        ids = [c[0] for c in choices]
+        current = s("theme") if s("theme") in ids else "system"
+        theme_row.set_selected(ids.index(current))
+        theme_row.set_subtitle(choices[ids.index(current)][2])
+
+        def on_theme(row, _p):
+            i = row.get_selected()
+            if 0 <= i < len(ids):
+                row.set_subtitle(choices[i][2])
+                app.set_theme(ids[i])
+        theme_row.connect("notify::selected", on_theme)
+        look.add(theme_row)
+        page.add(look)
         general = Adw.PreferencesGroup(title="Window")
         general.add(_switch("Keep Playing When Closed", "Closing the window while a book plays keeps it playing; "
                             "use media keys or reopen Lectern", s("background_playback"),

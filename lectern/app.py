@@ -14,12 +14,13 @@ gi.require_version("GdkPixbuf", "2.0")
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk  # noqa: E402
 
-from . import metadata  # noqa: E402
+from . import metadata, themes  # noqa: E402
 from .audiofx import EffectSettings  # noqa: E402
 from .cast import CastManager  # noqa: E402
 from .const import APP_ID, APP_NAME, DB_PATH, SCAN_VERSION, VERSION, ensure_dirs  # noqa: E402
 from .covers import CoverFetcher  # noqa: E402
 from .db import DEFAULT_SETTINGS, Database  # noqa: E402
+from .jumps import JumpLogic, write_log as write_jump_log  # noqa: E402
 from .log import setup_logging  # noqa: E402
 from .mpris import MprisService  # noqa: E402
 from .player import Player  # noqa: E402
@@ -88,6 +89,11 @@ class Application(Adw.Application):
         self.fetcher.connect("cover-found", self._on_cover_found)
         self.fetcher.connect("cover-missed", self._on_cover_missed)
         self.sleep.connect("expired", self._on_sleep_expired)
+        self.sleep.connect("ended-by-pause", lambda *_: self.toast("Sleep timer off"))
+        self.jumps = JumpLogic()
+        self.player.connect("seeked", lambda _p, _pos: self.jumps.seeked(time.monotonic()))
+        self.player.connect("book-changed", lambda *_: self.jumps.reset())
+        GLib.timeout_add_seconds(1, self._catch_jumps)
 
         self._setup_style()
         self._setup_actions()
@@ -102,6 +108,24 @@ class Application(Adw.Application):
         css = Gtk.CssProvider()
         css.load_from_path(str(HERE / "ui" / "style.css"))
         Gtk.StyleContext.add_provider_for_display(display, css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        self._theme_css = Gtk.CssProvider()
+        Gtk.StyleContext.add_provider_for_display(display, self._theme_css, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+        self.apply_theme(self.setting("theme"))
+
+    def apply_theme(self, theme_id):
+        """"system" follows the desktop's light/dark and accent; anything else is a fixed palette."""
+        palette = themes.by_id(theme_id)
+        manager = Adw.StyleManager.get_default()
+        if palette is None:
+            self._theme_css.load_from_string("")
+            manager.set_color_scheme(Adw.ColorScheme.DEFAULT)
+        else:
+            self._theme_css.load_from_string(themes.css_for(palette))
+            manager.set_color_scheme(Adw.ColorScheme.FORCE_LIGHT if palette.light else Adw.ColorScheme.FORCE_DARK)
+
+    def set_theme(self, theme_id):
+        self.set_setting("theme", theme_id)
+        self.apply_theme(theme_id)
 
     def _setup_actions(self):
         def add(name, cb, accels=None, param=None):
@@ -525,6 +549,22 @@ class Application(Adw.Application):
             self._undo_position = (p.book.id, before)
             text = f"Jumped to {label}" if label else "Jumped"
             self.toast(text, "Undo", "app.undo-jump")
+
+    def _catch_jumps(self):
+        """The jump catcher: log moves Lectern didn't make, and offer Undo for one that skipped ahead."""
+        p = self.player
+        if p.book is None:
+            return True
+        before = self.jumps.prev[1] if self.jumps.prev else None
+        slack = 20.0 if self.setting("skip_silence") else 0.0   # skip silence legitimately runs ahead
+        jump = self.jumps.sample(time.monotonic(), p.position, p.playing and p.remote is None, p.rate, slack)
+        if jump:
+            write_jump_log(f"unexpected jump {jump:+.1f} s in {p.book.title}: {before:.1f} -> {p.position:.1f}")
+            log.warning("position jumped %+.1f s on its own", jump)
+            if jump > 0 and before is not None:
+                self._undo_position = (p.book.id, before)
+                self.toast(f"Skipped ahead {format_time(jump)}", "Undo", "app.undo-jump")
+        return True
 
     def undo_jump(self):
         undo = self._undo_position

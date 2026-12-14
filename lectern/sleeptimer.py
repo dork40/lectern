@@ -103,6 +103,7 @@ class SleepTimer(GObject.Object):
         "changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
         "tick": (GObject.SignalFlags.RUN_FIRST, None, (float,)),
         "expired": (GObject.SignalFlags.RUN_FIRST, None, ()),
+        "ended-by-pause": (GObject.SignalFlags.RUN_FIRST, None, ()),
     }
 
     def __init__(self, player, settings):
@@ -179,10 +180,14 @@ class SleepTimer(GObject.Object):
             return
         if player.playing:
             self.logic.resume()
-        else:
-            self.logic.pause()
-            player.set_fade(1.0)
-        self.emit("changed")
+            self.emit("changed")
+            return
+        # A pause you make (button, media key, headset) ends the timer, as on Lectern for Android:
+        # nothing counts down or fades while the book sits paused. The timer's own stop has
+        # already cleared itself before it pauses, so it never lands here.
+        log.info("sleep timer: ended by pause")
+        self.cancel()
+        self.emit("ended-by-pause")
 
     def _tick(self):
         if not self.logic.active:

@@ -55,25 +55,69 @@ def drive_db(boost, max_db=MAX_DRIVE_DB):
     return max_db * boost_amount(boost)
 
 
+# Tone controls (same ranges as Lectern for Android)
+PITCH_RANGE = 6.0               # semitones either way
+TONE_RANGE = 12                 # dB either way for bass, treble and each EQ band
+EQ_FREQS = (60, 170, 1000, 3000, 6000, 12000)
+EQ_LABELS = ("60 Hz", "170 Hz", "1 kHz", "3 kHz", "6 kHz", "12 kHz")
+BASS_FREQ = 120                 # low shelf
+TREBLE_FREQ = 5000              # high shelf
+
+
+def _clamp(v, lo, hi):
+    return max(lo, min(hi, v))
+
+
 @dataclass
 class EffectSettings:
     boost: float = 1.0          # 1.0 .. 3.0 (100% .. 300% on the slider)
     voice_clarity: bool = False
     night_mode: bool = False
+    pitch: float = 0.0          # semitones, -6 .. +6 in half steps; speed is separate
+    bass: int = 0               # dB
+    treble: int = 0             # dB
+    eq: tuple = (0,) * len(EQ_FREQS)
+    eq_on: bool = False         # off keeps the curve but doesn't apply it
+
+    @property
+    def tone_neutral(self):
+        return (abs(self.pitch) < 0.01 and self.bass == 0 and self.treble == 0
+                and (not self.eq_on or not any(self.eq)))
 
     @property
     def active(self):
-        return self.boost > 1.001 or self.voice_clarity or self.night_mode
+        return self.boost > 1.001 or self.voice_clarity or self.night_mode or not self.tone_neutral
+
+    def eq_gains(self):
+        """The six EQ gains actually applied (zeros while the switch is off)."""
+        return tuple(self.eq) if self.eq_on else (0,) * len(EQ_FREQS)
 
     def to_dict(self):
-        return {"boost": self.boost, "voice_clarity": self.voice_clarity, "night_mode": self.night_mode}
+        return {"boost": self.boost, "voice_clarity": self.voice_clarity, "night_mode": self.night_mode,
+                "pitch": self.pitch, "bass": self.bass, "treble": self.treble,
+                "eq": list(self.eq), "eq_on": self.eq_on}
 
     @classmethod
     def from_dict(cls, d):
         d = d or {}
+        eq = d.get("eq") or ()
+        try:
+            eq = tuple(int(_clamp(round(float(g)), -TONE_RANGE, TONE_RANGE)) for g in eq)
+        except (TypeError, ValueError):
+            eq = ()
+        if len(eq) != len(EQ_FREQS):
+            eq = (0,) * len(EQ_FREQS)
         return cls(boost=min(3.0, max(1.0, float(d.get("boost", 1.0)))),
                    voice_clarity=bool(d.get("voice_clarity", False)),
-                   night_mode=bool(d.get("night_mode", False)))
+                   night_mode=bool(d.get("night_mode", False)),
+                   pitch=round(_clamp(float(d.get("pitch", 0.0) or 0.0), -PITCH_RANGE, PITCH_RANGE) * 2) / 2,
+                   bass=int(_clamp(round(float(d.get("bass", 0) or 0)), -TONE_RANGE, TONE_RANGE)),
+                   treble=int(_clamp(round(float(d.get("treble", 0) or 0)), -TONE_RANGE, TONE_RANGE)),
+                   eq=eq, eq_on=bool(d.get("eq_on", False)))
+
+
+def pitch_factor(semitones):
+    return 2.0 ** (semitones / 12.0)
 
 
 class GainController:
@@ -200,6 +244,7 @@ class EffectsChain:
         self.controller = GainController()
         self.pro = ladspa_available() if use_ladspa is None else use_ladspa
         self.s16 = self.tempo = self.caps = self.eq = self.level = self.dyn = self.silence = None
+        self.shifter = self.tone = None
         self.boost = self.limiter = self.compressor = self.fade = None
         if self.pro:
             stages = (("ladspa", LADSPA_COMPRESSOR, "compressor"), ("ladspa", LADSPA_LIMITER, "limiter"))
@@ -211,8 +256,9 @@ class EffectsChain:
             stages = (("", "audioamplify", "boost"), ("", "rglimiter", "limiter"))
             caps = "audio/x-raw,format=F32LE"
         layout = [("audioconvert", None), ("capsfilter", "s16"), ("identity", "silence"), ("audioconvert", None),
-                  ("scaletempo", "tempo"), ("audioconvert", None), ("audioresample", None),
-                  ("capsfilter", "caps"), ("equalizer-10bands", "eq"), ("level", "level"),
+                  ("scaletempo", "tempo"), ("pitch", "shifter"), ("audioconvert", None), ("audioresample", None),
+                  ("capsfilter", "caps"), ("equalizer-10bands", "eq"), ("equalizer-nbands", "tone"),
+                  ("level", "level"),
                   ("volume", "dyn"), *((f, n) for _, f, n in stages),
                   ("volume", "fade"), ("audioconvert", None)]
         chain = []
@@ -232,6 +278,8 @@ class EffectsChain:
             self.caps.set_property("caps", Gst.Caps.from_string(caps))
         if self.level is not None:
             self.level.set_property("interval", LEVEL_INTERVAL_NS)
+        if self.tone is not None:
+            self._setup_tone()
         if self.boost is not None:
             self.boost.set_property("clipping-method", "none")
         if self.pro:
@@ -248,6 +296,7 @@ class EffectsChain:
 
     def apply(self, settings: EffectSettings):
         self.controller.settings = settings
+        self._apply_tone(settings)
         if self.eq is not None:
             gains = VOICE_CLARITY_BANDS if settings.voice_clarity else (0.0,) * 10
             for i, g in enumerate(gains):
@@ -268,6 +317,26 @@ class EffectsChain:
             self.controller.reset()
             if self.dyn is not None:
                 self.dyn.set_property("volume", 1.0)
+
+    def _setup_tone(self):
+        """Band 0: bass shelf, bands 1-6: the equalizer, band 7: treble shelf."""
+        self.tone.set_property("num-bands", len(EQ_FREQS) + 2)
+        bands = [(BASS_FREQ, 1, 0.0)] + [(f, 0, f * 0.9) for f in EQ_FREQS] + [(TREBLE_FREQ, 2, 0.0)]
+        for i, (freq, kind, width) in enumerate(bands):
+            band = self.tone.get_child_by_index(i)
+            band.set_property("freq", float(freq))
+            band.set_property("type", kind)   # 0 peak, 1 low shelf, 2 high shelf
+            if width:
+                band.set_property("bandwidth", float(width))
+            band.set_property("gain", 0.0)
+
+    def _apply_tone(self, settings):
+        if self.shifter is not None:
+            self.shifter.set_property("pitch", pitch_factor(settings.pitch))
+        if self.tone is not None:
+            gains = [settings.bass, *settings.eq_gains(), settings.treble]
+            for i, g in enumerate(gains):
+                self.tone.get_child_by_index(i).set_property("gain", float(g))
 
     def _apply_pro(self, settings):
         """Calibrated on real narration (quiet LibriVox and mastered audio):

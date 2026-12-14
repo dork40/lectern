@@ -1,6 +1,7 @@
 """Tag, chapter and cover reading (and optional writing) via mutagen."""
 import base64
 import logging
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -96,6 +97,78 @@ def clean_chapters(chapters, duration):
         out.insert(0, (0.0, "Introduction"))
     elif out:
         out[0] = (0.0, out[0][1])
+    return out
+
+
+_sidecar_line = re.compile(r"^\s*((?:\d+:)?\d{1,2}:\d{1,2}(?:[.,]\d+)?)\s+(.*\S)\s*$")
+_generic_title = re.compile(r"^(?:chapter|track|part)?\s*\d+$", re.I)
+
+
+def find_chapters_file(audio_path, exclusive=False):
+    """A chapters file beside a single-file book: ``<book>.chapters.txt``, or ``chapters.txt``
+    when the folder holds only this book. Matched case-insensitively."""
+    folder, name = os.path.split(audio_path)
+    stem = os.path.splitext(name)[0].lower()
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return None
+    lower = {n.lower(): n for n in names}
+    for want in (f"{stem}.chapters.txt",) + (("chapters.txt",) if exclusive else ()):
+        if want in lower:
+            return os.path.join(folder, lower[want])
+    return None
+
+
+def parse_chapters_text(text):
+    """``H:MM:SS[.mmm] Title`` (or ``MM:SS Title``) per line -> [(seconds, title)]."""
+    out = []
+    for line in text.splitlines():
+        m = _sidecar_line.match(line)
+        if not m:
+            continue
+        secs = 0.0
+        for part in m.group(1).replace(",", ".").split(":"):
+            secs = secs * 60 + float(part)
+        out.append((secs, m.group(2)))
+    return out
+
+
+def read_chapters_file(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return parse_chapters_text(f.read())
+    except OSError:
+        return []
+
+
+def name_credits(chapters, duration):
+    """Audible-style MP3s number every marker "Chapter 1, 2, 3..." including the opening and closing
+    credits, so the app said "Chapter 35" in the narrator's chapter 33. When every name is just a
+    number: a first marker under a minute is the opening credits, a last one under two minutes the
+    end credits, a short one right after the opening is the introduction, and the rest are renumbered
+    from 1. ``chapters`` is [(start, title)] as returned by clean_chapters."""
+    if len(chapters) < 4 or not all(_generic_title.match(t.strip()) for _s, t in chapters):
+        return chapters
+    ends = [s for s, _t in chapters[1:]] + [duration]
+    lengths = [e - s for (s, _t), e in zip(chapters, ends)]
+    opening = lengths[0] < 60
+    ending = lengths[-1] < 120
+    if not opening and not ending:
+        return chapters
+    intro = opening and lengths[1] < 300 and lengths[2] >= 300
+    out, n = [], 0
+    for i, (start, _t) in enumerate(chapters):
+        if i == 0 and opening:
+            title = "Opening credits"
+        elif i == 1 and intro:
+            title = "Introduction"
+        elif i == len(chapters) - 1 and ending:
+            title = "End credits"
+        else:
+            n += 1
+            title = f"Chapter {n}"
+        out.append((start, title))
     return out
 
 

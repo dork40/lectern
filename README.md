@@ -17,11 +17,14 @@ A calm, modern audiobook player for Linux, built with GTK 4, libadwaita and GStr
 **Playback**
 - `.m4b`, `.m4a`, `.mp3`, `.ogg`, `.opus`, `.flac`, and folders of files played as one book (natural sort: `Part 2` before `Part 10`; `CD1/`, `Disc 2/` subfolders are merged)
 - Chapters from m4b/m4a (Nero `chpl` and QuickTime chapter tracks), MP3 ID3 `CHAP` frames and Vorbis `CHAPTERxxx` comments; in folders each file is a chapter
+- A `<book>.chapters.txt` (or `chapters.txt` in the book's own folder) beside a single-file book overrides the embedded marks, one `H:MM:SS.mmm Title` per line. Useful for long MP3s whose marks drift
+- Bare "Chapter 1, 2, 3…" marks that count the credits get named *Opening credits*, *Introduction* and *End credits*, and the rest are renumbered so the number matches what the narrator says
 - Resumes exactly where you stopped. Position is saved every 3 seconds while playing, on pause, on seek, on quit and on SIGTERM/SIGINT/SIGHUP
 - Speed from 0.5× to 3.0× with pitch preserved (`scaletempo`), remembered per book (new books start at the last speed you used)
 - **Skip silence**: shortens pauses longer than 0.6 s. Saved progress stays in real book time
 - **Bookmarks** with optional notes (<kbd>Ctrl</kbd>+<kbd>D</kbd>), listed on the book page and in the now-playing view
 - **Undo jump**: after jumping to a chapter, bookmark or scrubbing far, a toast offers Undo (<kbd>Ctrl</kbd>+<kbd>Z</kbd>)
+- **Jump catcher**: if the book ever skips ahead on its own, a toast offers Undo, and the jump is written to `~/.local/state/lectern/jumps.log`
 - **Keep playing when closed**: closing the window while a book plays keeps it playing (media keys/Waybar still work); reopen Lectern to get the window back
 - **Listening stats**: today, this week, day streak, total time, books finished, a 14-day chart and your most-listened books
 - Two skip sizes: big buttons (default 1 minute) and a small pair under them (default 15 s), both configurable up to 5 minutes; next and previous chapter
@@ -36,7 +39,7 @@ A calm, modern audiobook player for Linux, built with GTK 4, libadwaita and GStr
 - Fades the volume out over the last 30 s (length configurable, can be turned off)
 - Live countdown in the header bar with one-click **+5** and cancel
 - Rewinds a configurable number of seconds when it stops, so you don't lose what you dozed through, or the whole timer: back to where it started
-- Only counts down while audio is playing, and remembers your last choice
+- Pausing ends the timer, so nothing counts down or fades while the book sits paused. Remembers your last choice
 - Can turn off the screen and keyboard light when it ends or when it starts (both off by default)
 
 **Play on your TV or speakers**
@@ -75,6 +78,7 @@ A calm, modern audiobook player for Linux, built with GTK 4, libadwaita and GStr
 
   (+10 dB sounds about twice as loud.) Without swh-plugins a basic soft limiter is used instead (about +9 dB at most).
 - **Voice clarity**: 10-band EQ that lifts 2–4 kHz and cuts low rumble
+- **Tone**: pitch (±6 semitones, speed unchanged), bass and treble (±12 dB), and a six-band equalizer (60 Hz – 12 kHz) with an on/off switch that keeps your curve
 - **Night mode**: a slow compressor plus automatic gain that evens out quiet and loud narration (quiet recordings come up about 10 dB; mastered ones keep their average level)
 - Settings apply to all books, or to a single book
 
@@ -86,7 +90,7 @@ A calm, modern audiobook player for Linux, built with GTK 4, libadwaita and GStr
 - Scanning runs in the background with a progress bar. Everything is stored in SQLite, so later launches are instant
 - Grid (bookshelf) and list views, a "Continue listening" row, search across title/author/narrator/series, filters (In Progress / Not Started / Finished), grouping by author, series or narrator, and several sort orders
 - Edit a book's metadata in the app. Edits are stored in the database and written to the files only if you ask
-- Follows the system light/dark theme and accent colour. The layout adapts from phone width to fullscreen; wide windows get bigger covers, a side-by-side Continue Listening row and a larger now-playing cover
+- Follows the system light/dark theme and accent colour, or pick one of ten themes in Preferences: Lectern, Monochrome, Paper (light), Arch, Terminal, Forest, Nord, Ember, Rosé and Ink. The layout adapts from phone width to fullscreen; wide windows get bigger covers, a side-by-side Continue Listening row and a larger now-playing cover
 
 ### Keyboard shortcuts
 

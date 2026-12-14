@@ -2,7 +2,7 @@
 # Builds from this source tree: run `makepkg -si` in the project directory.
 # For an AUR upload, replace prepare() with a release tarball in source=().
 pkgname=lectern
-pkgver=0.8.1
+pkgver=0.9.0
 pkgrel=1
 pkgdesc="Audiobook player with sleep timer, automatic cover art and volume boost (GTK4/libadwaita)"
 arch=('any')

@@ -533,7 +533,7 @@ class Device:
 
     @property
     def icon(self):
-        return {"roku": "lectern-cast-symbolic", "dlna": "audio-speakers-symbolic"}.get(self.kind,
+        return {"roku": "lectern-cast-symbolic", "dlna": "lectern-speakers-symbolic"}.get(self.kind,
                                                                                          "lectern-cast-symbolic")
 
 

@@ -348,7 +348,7 @@ class CastButton(Gtk.MenuButton):
         self.list.remove_all()
         p = self.app.player
         current = p.cast_name
-        self.list.append(self._row("This Computer", None, "audio-speakers-symbolic", current is None, "local"))
+        self.list.append(self._row("This Computer", None, "lectern-speakers-symbolic", current is None, "local"))
         devices = self.app.cast.devices()
         for d in devices:
             self.list.append(self._row(d.name, d.subtitle, d.icon, d.name == current, d,

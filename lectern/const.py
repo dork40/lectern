@@ -4,7 +4,7 @@ from pathlib import Path
 APP_ID = "io.github.dork40.Lectern"
 APP_NAME = "Lectern"
 APP_SLUG = "lectern"
-VERSION = "0.9.0"
+VERSION = "0.9.1"
 # bump when scanning/metadata rules change: existing libraries get one full rescan
 SCAN_VERSION = 3
 

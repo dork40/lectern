@@ -187,7 +187,7 @@ class CoverPickerDialog(Adw.Dialog):
         self.entry = Gtk.SearchEntry(hexpand=True, text=" ".join(filter(None, (book.title, book.author))))
         self.entry.connect("activate", lambda *_: self.search())
         search_box.append(self.entry)
-        file_btn = Gtk.Button(icon_name="folder-open-symbolic", tooltip_text="Choose Image File…")
+        file_btn = Gtk.Button(icon_name="lectern-folder-open-symbolic", tooltip_text="Choose Image File…")
         file_btn.connect("clicked", lambda *_: self._choose_file())
         search_box.append(file_btn)
         toolbar.add_top_bar(search_box)
@@ -203,10 +203,10 @@ class CoverPickerDialog(Adw.Dialog):
         self.flow.connect("selected-children-changed", lambda f: self.apply.set_sensitive(bool(f.get_selected_children())))
         self.flow.connect("child-activated", lambda *_: self._on_apply())
         self.stack.add_named(Gtk.ScrolledWindow(child=self.flow, hscrollbar_policy=Gtk.PolicyType.NEVER), "results")
-        self.empty = Adw.StatusPage(icon_name="image-missing-symbolic", title="No Covers Found",
+        self.empty = Adw.StatusPage(icon_name="system-search-symbolic", title="No Covers Found",
                                     description="Try different search words, or choose an image file.")
         self.stack.add_named(self.empty, "empty")
-        offline = Adw.StatusPage(icon_name="network-offline-symbolic", title="You're Offline",
+        offline = Adw.StatusPage(icon_name="lectern-offline-symbolic", title="You're Offline",
                                  description="Cover search needs an internet connection.")
         retry = Gtk.Button(label="Try Again", css_classes=["pill"], halign=Gtk.Align.CENTER)
         retry.connect("clicked", lambda *_: self.search())

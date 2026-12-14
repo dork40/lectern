@@ -49,7 +49,7 @@ class BookmarkList(Gtk.ListBox):
                                     format_time(m["position"], force_hours=hours) + (f" · {chapter}" if m["note"] and chapter else "")))
             row.bookmark = m
             row.add_prefix(Gtk.Image(icon_name="lectern-bookmarks-symbolic", css_classes=["accent"]))
-            edit = Gtk.Button(icon_name="document-edit-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"],
+            edit = Gtk.Button(icon_name="lectern-edit-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"],
                               tooltip_text="Edit Note")
             edit.connect("clicked", lambda _b, m=m: edit_note(self.app, self.get_root(), m["id"], m["note"], self.refill))
             delete = Gtk.Button(icon_name="user-trash-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"],

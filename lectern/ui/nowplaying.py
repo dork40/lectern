@@ -85,7 +85,7 @@ class NowPlayingView(Adw.BreakpointBin):
         close = Gtk.Button(icon_name="go-down-symbolic", tooltip_text="Back to Library")
         close.connect("clicked", lambda *_: window.close_now_playing())
         header.pack_start(close)
-        details = Gtk.Button(icon_name="view-list-bullet-symbolic", tooltip_text="Book Details & Chapters")
+        details = Gtk.Button(icon_name="lectern-details-symbolic", tooltip_text="Book Details & Chapters")
         details.connect("clicked", lambda *_: self._open_details())
         header.pack_end(details)
         if app.screen.available:
@@ -125,7 +125,7 @@ class NowPlayingView(Adw.BreakpointBin):
         body.append(prog)
 
         controls = Gtk.Box(spacing=10, halign=Gtk.Align.CENTER, margin_top=14)
-        self.prev_ch = Gtk.Button(icon_name="media-skip-backward-symbolic", tooltip_text="Previous Chapter",
+        self.prev_ch = Gtk.Button(icon_name="lectern-chapter-prev-symbolic", tooltip_text="Previous Chapter",
                                   css_classes=["circular", "flat", "np-small"], valign=Gtk.Align.CENTER)
         self.prev_ch.connect("clicked", lambda *_: p.previous_chapter())
         self.back = SkipButton(app, forward=False, css_classes=["np-skip"])
@@ -133,7 +133,7 @@ class NowPlayingView(Adw.BreakpointBin):
                                tooltip_text="Play/Pause (Space)", valign=Gtk.Align.CENTER)
         self.play.connect("clicked", lambda *_: app.toggle())
         self.fwd = SkipButton(app, forward=True, css_classes=["np-skip"])
-        self.next_ch = Gtk.Button(icon_name="media-skip-forward-symbolic", tooltip_text="Next Chapter",
+        self.next_ch = Gtk.Button(icon_name="lectern-chapter-next-symbolic", tooltip_text="Next Chapter",
                                   css_classes=["circular", "flat", "np-small"], valign=Gtk.Align.CENTER)
         self.next_ch.connect("clicked", lambda *_: p.next_chapter())
         for b in (self.prev_ch, self.back, self.play, self.fwd, self.next_ch):

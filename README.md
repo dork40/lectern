@@ -27,30 +27,30 @@ A calm audiobook player for Linux, built with GTK 4, libadwaita and GStreamer.
 
 ## Install (Arch Linux)
 
-Add my pacman repo once, then it's a normal pacman install with updates through `pacman -Syu`:
+One command (run it again to update):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/dork40/arch-repo/main/setup.sh | bash
-sudo pacman -S lectern
+curl -fsSL https://dork40.github.io/lectern | bash
 ```
 
-Prefer to read the script first? [setup.sh](https://github.com/dork40/arch-repo/blob/main/setup.sh)
-is short, and the [arch-repo README](https://github.com/dork40/arch-repo#prefer-to-read-the-script-first)
-shows how to add the repo by hand.
+Like to read the script first? It's [short](https://github.com/dork40/dork40.github.io/blob/main/lectern):
+it adds the signed [dork40 pacman repo](https://github.com/dork40/arch-repo) and runs
+`sudo pacman -S lectern`, so pacman shows you what it installs and updates come with
+`sudo pacman -Syu`.
 
-Or download the package from the [latest release](https://github.com/dork40/lectern/releases/latest)
-and install it with `sudo pacman -U lectern-*.pkg.tar.zst`.
+Other ways:
 
-Or build from source, which also sets up the optional extras (AirPlay, firewall rule for
-casting):
+- Download the package from the [latest release](https://github.com/dork40/lectern/releases/latest)
+  and install it with `sudo pacman -U lectern-*.pkg.tar.zst`.
+- Build from source, which also sets up the optional extras (AirPlay, firewall rule for casting):
 
-```sh
-./install.sh          # dependencies, build, tests and install in one go
-./install.sh --run    # same, then start Lectern
-./install.sh --remove # uninstall (keeps your library data)
-```
+  ```sh
+  ./install.sh          # dependencies, build, tests and install in one go
+  ./install.sh --run    # same, then start Lectern
+  ./install.sh --remove # uninstall (keeps your library data)
+  ```
 
-`install.sh` wraps `makepkg -si`, which you can also run directly.
+  `install.sh` wraps `makepkg -si`, which you can also run directly.
 
 ## Privacy & security
 

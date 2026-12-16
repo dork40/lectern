@@ -8,6 +8,22 @@ from .bookmarks import BookmarkList
 from .cover import TEXTURES, CoverImage
 from .widgets import AudioButton, CastButton, SkipButton, SpeedButton, TimerIndicator
 
+
+_HIDDEN_STATES = 0
+for _n in ("SUSPENDED", "MINIMIZED"):
+    _HIDDEN_STATES |= int(getattr(Gdk.ToplevelState, _n, 0))
+
+
+def on_screen(widget):
+    """Mapped and not in a minimized/suspended toplevel (Wayland keeps those mapped)."""
+    if not widget.get_mapped():
+        return False
+    root = getattr(widget, "get_root", lambda: None)()
+    surface = root.get_surface() if root is not None and hasattr(root, "get_surface") else None
+    if surface is None or not hasattr(surface, "get_state"):
+        return True
+    return not (int(surface.get_state()) & _HIDDEN_STATES)
+
 BLUR_TEXTURE_SIZE = 96
 
 
@@ -260,7 +276,7 @@ class NowPlayingView(Adw.BreakpointBin):
 
     def _sync_position(self, pos):
         p = self.app.player
-        if not p.book or self._scrubbing or not self.get_mapped():
+        if not p.book or self._scrubbing or not on_screen(self):
             return
         start, end = self._bounds()
         adj = self.scale.get_adjustment()
@@ -386,7 +402,7 @@ class MiniPlayer(Gtk.Box):
                                 else "media-playback-start-symbolic")
 
     def _sync_pos(self, pos, force=False):
-        if not force and not self.get_mapped():
+        if not force and not on_screen(self):
             return   # hidden (Now Playing open / window unmapped); resynced on map
         d = self.app.player.duration
         self.progress.set_fraction(pos / d if d else 0)

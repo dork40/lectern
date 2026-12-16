@@ -190,6 +190,8 @@ class NowPlayingView(Adw.BreakpointBin):
         p.connect("chapter-changed", lambda *_: self._sync_chapter())
         p.connect("rate-changed", lambda *_: self._sync_position(p.position))
         p.connect("casting-changed", lambda *_: self._sync_casting())
+        # position ticks 4x/s; skip them while this page is not on screen, catch up on map
+        self.connect("map", lambda *_: self._sync_position(p.position))
         self._sync_book()
         self._sync_casting()
 
@@ -258,7 +260,7 @@ class NowPlayingView(Adw.BreakpointBin):
 
     def _sync_position(self, pos):
         p = self.app.player
-        if not p.book or self._scrubbing:
+        if not p.book or self._scrubbing or not self.get_mapped():
             return
         start, end = self._bounds()
         adj = self.scale.get_adjustment()
@@ -362,6 +364,7 @@ class MiniPlayer(Gtk.Box):
         p.connect("state-changed", lambda *_: self._sync_state())
         p.connect("position-changed", lambda _p, pos: self._sync_pos(pos))
         p.connect("casting-changed", lambda *_: self._sync())
+        self.connect("map", lambda *_: self._sync_pos(p.position, force=True))
         self._sync()
 
     def _sync(self):
@@ -376,12 +379,14 @@ class MiniPlayer(Gtk.Box):
             sub = f"On {p.cast_name} · {sub}"
         self.subtitle.set_label(sub)
         self._sync_state()
-        self._sync_pos(p.position)
+        self._sync_pos(p.position, force=True)
 
     def _sync_state(self):
         self.play.set_icon_name("media-playback-pause-symbolic" if self.app.player.playing
                                 else "media-playback-start-symbolic")
 
-    def _sync_pos(self, pos):
+    def _sync_pos(self, pos, force=False):
+        if not force and not self.get_mapped():
+            return   # hidden (Now Playing open / window unmapped); resynced on map
         d = self.app.player.duration
         self.progress.set_fraction(pos / d if d else 0)

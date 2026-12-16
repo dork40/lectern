@@ -92,3 +92,27 @@ def test_effects_keep_speed_for_22khz_books_into_a_44khz_sink():
     pipe.set_state(Gst.State.NULL)
     seconds_in = 220 * 1050 / 22050
     assert abs(got[0] / (44100 * 4) - seconds_in) < 0.1
+
+
+def test_silence_skipper_probe_only_while_enabled():
+    from lectern.audiofx import EffectsChain
+    fx = EffectsChain(use_ladspa=False)
+    sk = fx.skipper
+    if sk is None:
+        pytest.skip("identity element missing")
+    assert not sk.enabled and sk._probe == 0      # no per-buffer Python call by default
+    fx.set_skip_silence(True)
+    assert sk.enabled and sk._probe
+    sk.enabled = True                               # idempotent, still one probe
+    first = sk._probe
+    sk.enabled = True
+    assert sk._probe == first
+    sk.enabled = False
+    assert not sk.enabled and sk._probe == 0
+
+
+def test_sumsq_matches_plain_sum():
+    import array
+    from lectern.audiofx import _sumsq
+    xs = array.array("h", [3, -4, 32767, -32768, 0])
+    assert _sumsq(xs) == sum(x * x for x in xs)

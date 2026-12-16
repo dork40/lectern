@@ -1,5 +1,6 @@
 """Find books on disk, read their metadata into the database, watch for changes."""
 import hashlib
+import json
 import logging
 import os
 import re
@@ -10,7 +11,7 @@ from pathlib import Path
 from gi.repository import Gio, GLib, GObject
 
 from . import metadata
-from .const import AUDIO_EXTS, COVER_CACHE
+from .const import AUDIO_EXTS, CACHE_DIR, COVER_CACHE
 from .models import Chapter, Track
 from .util import natural_key
 
@@ -35,7 +36,57 @@ def _audio_in(directory, names):
 
 _numbered = re.compile(r"^\s*(?:\d{1,4}\b|\d{1,4}[-_.)]|(?:part|pt|chapter|chap|ch|track|disc|cd|side)"
                        r"\s*[-_.]?\s*\d+)", re.I)
-_album_cache = {}
+_album_cache = {}       # (path, mtime_ns, size) -> casefolded album tag; saved between runs
+_info_cache = {}        # same key -> FileInfo read while grouping, reused once by build_book
+ALBUM_CACHE_PATH = CACHE_DIR / "albums.json"
+_album_cache_dirty = False
+
+
+def _file_key(path):
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (path, st.st_mtime_ns, st.st_size)
+
+
+def load_album_cache(path=None):
+    """Load the album tags of loose files from the last run, so an unchanged library
+    can be grouped on start without opening every file."""
+    global _album_cache_dirty
+    try:
+        with open(path or ALBUM_CACHE_PATH, encoding="utf-8") as fh:
+            rows = json.load(fh)
+        for p, mtime, size, album in rows:
+            _album_cache.setdefault((p, mtime, size), album)
+    except (OSError, ValueError, TypeError):
+        pass
+    _album_cache_dirty = False
+
+
+def save_album_cache(path=None, keep=None):
+    """Write the album cache back (only entries for files seen this run if ``keep`` given)."""
+    global _album_cache_dirty
+    if not _album_cache_dirty:
+        return
+    rows = [[p, m, s, a] for (p, m, s), a in _album_cache.items() if keep is None or p in keep]
+    dest = Path(path or ALBUM_CACHE_PATH)
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dest.with_suffix(".tmp")
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(rows, fh)
+        os.replace(tmp, dest)
+        _album_cache_dirty = False
+    except OSError as e:
+        log.warning("cannot save album cache: %s", e)
+
+
+def read_info(path):
+    """metadata.read_file, reusing the read done by album_of earlier in this scan."""
+    key = _file_key(path)
+    info = _info_cache.pop(key, None) if key else None
+    return info if info is not None else metadata.read_file(path)
 
 
 def _is_standalone(path):
@@ -55,14 +106,15 @@ def looks_like_parts(paths):
 
 
 def album_of(path):
-    try:
-        mtime = os.path.getmtime(path)
-    except OSError:
+    global _album_cache_dirty
+    key = _file_key(path)
+    if key is None:
         return ""
-    key = (path, mtime)
     if key not in _album_cache:
-        tags = metadata.read_file(path).tags
-        _album_cache[key] = (tags.get("album") or "").strip().casefold()
+        info = metadata.read_file(path)
+        _info_cache[key] = info
+        _album_cache[key] = (info.tags.get("album") or "").strip().casefold()
+        _album_cache_dirty = True
     return _album_cache[key]
 
 
@@ -164,7 +216,7 @@ def cover_cache_path(book_path, ext=".jpg"):
 
 def build_book(c: Candidate):
     """Read all tags for a candidate and return the dict stored by Database.upsert_book."""
-    infos = [metadata.read_file(f) for f in c.files]
+    infos = [read_info(f) for f in c.files]
     guess = metadata.guess_from_path(c.path.split("::")[0], c.root)
 
     def tag(*keys):
@@ -310,11 +362,17 @@ class Scanner(GObject.Object):
         self._thread.start()
 
     def _progress(self, done, total):
+        # one main-loop callback per ~1% instead of one per book (an unchanged
+        # 5000-book library otherwise queues 5000 idle callbacks in a few ms)
+        step = max(1, total // 100)
+        if done != total and done % step:
+            return
         GLib.idle_add(lambda: (self.emit("progress", done, total), False)[1])
 
     def _run(self, full):
         stats = {"added": [], "updated": 0, "removed": 0, "errors": 0}
         try:
+            load_album_cache()
             roots = self.db.folders()
             # books opened directly ("Open With") have no library root; drop them once their files go
             missing = [i for path, (i, _) in self.db.known_books(OPENED_ROOT).items()
@@ -326,8 +384,10 @@ class Scanner(GObject.Object):
                 ids = [i for i, _ in self.db.known_books(stale).values()]
                 self.db.delete_books(ids)
                 stats["removed"] += len(ids)
+            self._seen = set()
             for root in roots:
                 self._scan_root(root, full, stats)
+            save_album_cache(keep=self._seen)
         except Exception:  # noqa: BLE001
             log.exception("library scan failed")
             stats["errors"] += 1
@@ -338,6 +398,10 @@ class Scanner(GObject.Object):
             log.warning("library folder %s is not available; keeping its books", root)
             return
         candidates = discover(root)
+        seen = getattr(self, "_seen", None)
+        if seen is not None:
+            for c in candidates:
+                seen.update(c.files)
         known = self.db.known_books(root)
         found = set()
         total = len(candidates)
@@ -361,6 +425,7 @@ class Scanner(GObject.Object):
                 stats["errors"] += 1
             self._progress(n, total)
 
+        _info_cache.clear()     # only reuse reads within one scan
         gone = {path: i for path, (i, _) in known.items() if path not in found}
         if gone:
             fps = self.db.fingerprints(list(gone.values()))

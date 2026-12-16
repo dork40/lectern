@@ -9,6 +9,7 @@ the app (UI, MPRIS, sleep timer, progress saving) works unchanged.
 Audio effects (boost, EQ, night mode, skip silence) are not applied while
 casting: the device decodes the original files itself.
 """
+import importlib.util
 import ipaddress
 import logging
 import mimetypes
@@ -27,13 +28,15 @@ import gi
 gi.require_version("Gst", "1.0")
 from gi.repository import GLib, GObject, Gst  # noqa: E402
 
-try:
+# pychromecast (and the requests stack it pulls in) costs ~0.3 s to import, so
+# it is loaded on first use instead of at startup. find_spec only checks it's there.
+HAVE_PYCHROMECAST = importlib.util.find_spec("pychromecast") is not None
+
+
+def _pychromecast():
     import pychromecast
-    from pychromecast.controllers.media import MediaStatusListener
-    from pychromecast.discovery import CastBrowser, SimpleCastListener
-except ImportError:  # optional dependency
-    pychromecast = None
-    MediaStatusListener = object
+    import pychromecast.discovery  # noqa: F401
+    return pychromecast
 
 log = logging.getLogger(__name__)
 
@@ -270,7 +273,7 @@ def local_ip_for(remote_host):
         s.close()
 
 
-class CastSession(MediaStatusListener):
+class CastSession:  # duck-types pychromecast MediaStatusListener
     """One connected device. All blocking pychromecast calls run on a worker thread."""
 
     def __init__(self, cast, server, name):
@@ -388,7 +391,7 @@ class CastManager(GObject.Object):
     def __init__(self):
         super().__init__()
         self.available = True   # Roku/DLNA need nothing extra; Chromecast needs pychromecast
-        self.chromecast = pychromecast is not None
+        self.chromecast = HAVE_PYCHROMECAST
         self.browser = None
         self.zconf = None
         self.server = None
@@ -419,7 +422,8 @@ class CastManager(GObject.Object):
         self._ensure_zeroconf()
         if self.chromecast and self.browser is None:
             changed = lambda *_: GLib.idle_add(lambda: (self.emit("devices-changed"), False)[1])  # noqa: E731
-            self.browser = CastBrowser(SimpleCastListener(changed, changed, changed), self.zconf)
+            disc = _pychromecast().discovery
+            self.browser = disc.CastBrowser(disc.SimpleCastListener(changed, changed, changed), self.zconf)
             self.browser.start_discovery()
         if not self._scanning:
             self._scanning = True
@@ -548,7 +552,7 @@ class CastManager(GObject.Object):
         name = device.name
         try:
             if device.kind == "chromecast":
-                cast = pychromecast.get_chromecast_from_cast_info(device.extra["info"], self.zconf,
+                cast = _pychromecast().get_chromecast_from_cast_info(device.extra["info"], self.zconf,
                                                                   tries=2, timeout=10)
                 cast.wait(timeout=15)
                 session = CastSession(cast, self.server, name)

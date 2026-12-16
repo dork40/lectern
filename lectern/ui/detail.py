@@ -5,6 +5,7 @@ from ..util import format_duration, format_time
 from .bookmarks import BookmarkList
 from .cover import CoverImage
 from .library import time_left_text
+from .nowplaying import on_screen
 from .widgets import TimerIndicator
 
 
@@ -101,6 +102,7 @@ class BookDetailPage(Adw.NavigationPage):
             (app, app.connect("bookmarks-changed", self._on_bookmarks_changed)),
         ]
         self.connect("hidden", self._on_hidden)
+        self.connect("map", self._sync_progress)
         self._fill()
 
     def _on_hidden(self, *_):
@@ -192,8 +194,12 @@ class BookDetailPage(Adw.NavigationPage):
     def _on_position(self, _player, pos):
         if self._is_current():
             self.book.position = pos
-            self.progress.set_fraction(self.book.progress)
-            self.left_label.set_label(time_left_text(self.book))
+            if on_screen(self):   # hidden / minimized: skip redraws, resynced on map
+                self._sync_progress()
+
+    def _sync_progress(self, *_a):
+        self.progress.set_fraction(self.book.progress)
+        self.left_label.set_label(time_left_text(self.book))
 
     def _on_play(self, _btn):
         if self._is_current():

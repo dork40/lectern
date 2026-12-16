@@ -74,3 +74,26 @@ def test_on_screen_respects_suspended_and_minimized():
 def test_on_screen_without_surface():
     w = types.SimpleNamespace(get_mapped=lambda: True, get_root=lambda: None)
     assert np.on_screen(w)
+
+
+def detail_fake(mapped):
+    dp = pytest.importorskip("lectern.ui.detail")
+    book = types.SimpleNamespace(position=0.0, progress=0.5)
+    w = types.SimpleNamespace(book=book, progress=Spy(), left_label=Spy(), _is_current=lambda: True,
+                              get_mapped=lambda: mapped, get_root=lambda: None)
+    w._sync_progress = lambda *a: dp.BookDetailPage._sync_progress(w, *a)
+    dp.time_left_text = lambda _b: "1h left"
+    return dp, w
+
+
+def test_detail_page_skips_redraw_while_hidden_but_tracks_position():
+    dp, w = detail_fake(False)
+    dp.BookDetailPage._on_position(w, None, 42.0)
+    assert w.book.position == 42.0
+    assert w.progress.calls == 0 and w.left_label.calls == 0
+
+
+def test_detail_page_redraws_when_on_screen():
+    dp, w = detail_fake(True)
+    dp.BookDetailPage._on_position(w, None, 42.0)
+    assert w.progress.calls == 1 and w.left_label.calls == 1

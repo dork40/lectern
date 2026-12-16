@@ -318,3 +318,6 @@ class MainWindow(Adw.ApplicationWindow):
             p = self.app.player
             self.now_playing._sync_position(p.position)
             self.mini._sync_pos(p.position, force=True)
+            page = self.nav.get_visible_page()
+            if hasattr(page, "_sync_progress"):
+                page._sync_progress()

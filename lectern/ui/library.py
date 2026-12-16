@@ -6,6 +6,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
 
 from ..util import format_duration, natural_key
 from .cover import CoverImage
+from .nowplaying import on_screen
 from .widgets import TimerIndicator
 
 FILTERS = (("all", "All"), ("in-progress", "In Progress"), ("not-started", "Not Started"), ("finished", "Finished"))
@@ -315,6 +316,7 @@ class LibraryPage(Adw.NavigationPage):
         app.scanner.connect("finished", lambda *_: self.scan_revealer.set_reveal_child(False))
         app.player.connect("state-changed", lambda *_: self._refresh_playing())
         app.player.connect("position-changed", self._on_position)
+        self.connect("map", self._sync_progress)
         self.reload()
 
     # ----------------------------------------------------------- building
@@ -531,9 +533,13 @@ class LibraryPage(Adw.NavigationPage):
                     b.position = self.app.player.position
                     self._update_book(b)
 
+    def _sync_progress(self, *_a):
+        # catch up after being hidden / minimized (window calls this on unsuspend too)
+        self._on_position(self.app.player, self.app.player.position)
+
     def _on_position(self, player, pos):
         book = player.book
-        if not book or book.id not in self._widgets:
+        if not book or book.id not in self._widgets or not on_screen(self):
             return
         for b in self.books:
             if b.id == book.id:

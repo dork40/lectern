@@ -76,13 +76,18 @@ def test_on_screen_without_surface():
     assert np.on_screen(w)
 
 
+@pytest.fixture(autouse=True)
+def _fixed_time_left(monkeypatch):
+    dp = pytest.importorskip("lectern.ui.detail")
+    monkeypatch.setattr(dp, "time_left_text", lambda _b: "1h left")
+
+
 def detail_fake(mapped):
     dp = pytest.importorskip("lectern.ui.detail")
     book = types.SimpleNamespace(position=0.0, progress=0.5)
     w = types.SimpleNamespace(book=book, progress=Spy(), left_label=Spy(), _is_current=lambda: True,
                               get_mapped=lambda: mapped, get_root=lambda: None)
     w._sync_progress = lambda *a: dp.BookDetailPage._sync_progress(w, *a)
-    dp.time_left_text = lambda _b: "1h left"
     return dp, w
 
 
@@ -97,3 +102,30 @@ def test_detail_page_redraws_when_on_screen():
     dp, w = detail_fake(True)
     dp.BookDetailPage._on_position(w, None, 42.0)
     assert w.progress.calls == 1 and w.left_label.calls == 1
+
+
+def library_fake(mapped, position=0.0):
+    lib = pytest.importorskip("lectern.ui.library")
+    book = types.SimpleNamespace(id=1, position=position)
+    player = types.SimpleNamespace(book=book, position=0.0)
+    updated = []
+    w = types.SimpleNamespace(books=[types.SimpleNamespace(id=1, position=position)], _widgets={1: object()},
+                              app=types.SimpleNamespace(player=player), _update_book=updated.append,
+                              get_mapped=lambda: mapped, get_root=lambda: None)
+    w._on_position = lambda *a: lib.LibraryPage._on_position(w, *a)
+    return lib, w, updated
+
+
+def test_library_grid_skips_ticks_while_hidden():
+    lib, w, updated = library_fake(False)
+    lib.LibraryPage._on_position(w, w.app.player, 60.0)
+    assert updated == [] and w.books[0].position == 0.0
+
+
+def test_library_grid_resyncs_on_map():
+    lib, w, updated = library_fake(True)
+    w.app.player.position = 60.0
+    lib.LibraryPage._sync_progress(w)
+    assert len(updated) == 1 and w.books[0].position == 60.0
+    lib.LibraryPage._on_position(w, w.app.player, 62.0)   # small drift still gated
+    assert len(updated) == 1

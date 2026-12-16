@@ -10,7 +10,7 @@ from .bookmarks import edit_note
 from .dialogs import (CoverPickerDialog, EditBookDialog, PreferencesDialog, SleepTimerDialog, StatsDialog,
                       choose_cover_file, confirm_embed)
 from .library import LibraryPage
-from .nowplaying import MiniPlayer, NowPlayingView
+from .nowplaying import MiniPlayer, NowPlayingView, on_screen
 
 log = logging.getLogger(__name__)
 
@@ -72,6 +72,7 @@ class MainWindow(Adw.ApplicationWindow):
         motion.connect("motion", lambda *_: app.screen.off and app.screen.user_active())
         self.add_controller(motion)
         self.connect("close-request", self._on_close)
+        self.connect("realize", self._watch_toplevel_state)
         if os.environ.get("LECTERN_SCREENSHOT"):
             # no compositor drives the frame clock under broadway: skip animations
             Gtk.Settings.get_default().set_property("gtk-enable-animations", False)
@@ -305,3 +306,15 @@ class MainWindow(Adw.ApplicationWindow):
             texture.save_to_png(os.environ["LECTERN_SCREENSHOT"])
         self.app.quit()
         return False
+
+    def _watch_toplevel_state(self, _w):
+        surface = self.get_surface()
+        if surface is not None:
+            surface.connect("notify::state", self._on_toplevel_state)
+
+    def _on_toplevel_state(self, *_a):
+        # position ticks are skipped while minimized/suspended; catch up when shown again
+        if on_screen(self):
+            p = self.app.player
+            self.now_playing._sync_position(p.position)
+            self.mini._sync_pos(p.position, force=True)

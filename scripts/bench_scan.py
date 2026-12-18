@@ -52,6 +52,14 @@ def scan(db, root):
 
 def main():
     books = int(sys.argv[1]) if len(sys.argv) > 1 else 1000
+    # LECTERN_BENCH_LATENCY_MS=2 emulates a slow disk/NFS: every tag read waits first
+    latency = float(os.environ.get("LECTERN_BENCH_LATENCY_MS", "0")) / 1000
+    if latency:
+        read = scanner.metadata.read_file
+        scanner.metadata.read_file = lambda path: (time.sleep(latency), read(path))[1]
+    if "LECTERN_SCAN_THREADS" in os.environ:
+        scanner.SCAN_THREADS = int(os.environ["LECTERN_SCAN_THREADS"])
+        scanner._build_ahead.__defaults__ = (scanner.SCAN_THREADS,)
     root = os.path.join(tmp, "lib")
     make_library(root, books)
     db = Database(os.path.join(tmp, "library.db"))

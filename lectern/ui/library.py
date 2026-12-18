@@ -35,6 +35,19 @@ SORT_KEYS = {
 }
 
 
+def set_fraction(bar, fraction):
+    """GtkProgressBar.set_fraction queues a re-allocation even when the value
+    is unchanged; skip it unless the bar would move by at least ~0.1 %."""
+    if abs(bar.get_fraction() - fraction) >= 0.001:
+        bar.set_fraction(fraction)
+
+
+def set_icon(button, name):
+    """Gtk.Button.set_icon_name rebuilds its image child every call."""
+    if button.get_icon_name() != name:
+        button.set_icon_name(name)
+
+
 def time_left_text(book):
     if book.finished:
         return "Finished"
@@ -73,7 +86,7 @@ class BookTile(Gtk.FlowBoxChild):
 
     def update(self, book):
         self.book = book
-        self.progress.set_fraction(book.progress)
+        set_fraction(self.progress, book.progress)
         self.progress.set_visible(0 < book.progress < 1)
         self.badge.set_visible(book.finished)
 
@@ -108,7 +121,7 @@ class BookRow(Adw.ActionRow):
     def update(self, book):
         self.book = book
         self.left.set_label(time_left_text(book))
-        self.progress.set_fraction(book.progress)
+        set_fraction(self.progress, book.progress)
         self.progress.set_visible(0 < book.progress < 1)
 
 
@@ -145,10 +158,10 @@ class HeroCard(Gtk.Box):
 
     def update(self, book):
         self.book = book
-        self.progress.set_fraction(book.progress)
+        set_fraction(self.progress, book.progress)
         self.left.set_label(time_left_text(book))
         playing = self.app.player.book and self.app.player.book.id == book.id and self.app.player.playing
-        self.play.set_icon_name("media-playback-pause-symbolic" if playing else "media-playback-start-symbolic")
+        set_icon(self.play, "media-playback-pause-symbolic" if playing else "media-playback-start-symbolic")
 
 
 class SmallCard(Gtk.Button):
@@ -170,7 +183,7 @@ class SmallCard(Gtk.Button):
 
     def update(self, book):
         self.book = book
-        self.progress.set_fraction(book.progress)
+        set_fraction(self.progress, book.progress)
 
 
 class LibraryPage(Adw.NavigationPage):

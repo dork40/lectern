@@ -5,6 +5,8 @@ import logging
 import os
 import re
 import threading
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -118,6 +120,15 @@ def album_of(path):
     return _album_cache[key]
 
 
+def _prefetch_albums(files):
+    """Read the album tags of not-yet-cached files on a few threads (first scan of a
+    folder of loose books); album_of then answers from the cache."""
+    missing = [f for f in files if (k := _file_key(f)) is not None and k not in _album_cache]
+    if SCAN_THREADS <= 1 or len(missing) < 2:
+        return
+    list(_pool().map(album_of, missing))
+
+
 def group_files(files, album=album_of):
     """Split the audio files of one folder into books (lists of files).
 
@@ -130,6 +141,8 @@ def group_files(files, album=album_of):
     rest = [f for f in files if not _is_standalone(f)]
     if len(rest) == 1 or (rest and looks_like_parts(rest)):
         return books + [rest]
+    if album is album_of:
+        _prefetch_albums(rest)
     by_album = {}
     for f in rest:
         by_album.setdefault(album(f), []).append(f)
@@ -308,6 +321,40 @@ def _find_cover(c, infos):
     return {"cover_path": None, "cover_source": None}
 
 
+SCAN_THREADS = 2   # 4 loses ~0.5 s per 1000 books on a warm SSD (GIL); 2 does not
+_scan_pool = None
+
+
+def _pool():
+    """One small pool for the whole app; its threads idle between scans."""
+    global _scan_pool
+    if _scan_pool is None:
+        _scan_pool = ThreadPoolExecutor(SCAN_THREADS, thread_name_prefix="lectern-scan")
+    return _scan_pool
+
+
+def _build_or_error(c):
+    try:
+        return build_book(c)
+    except Exception as e:  # noqa: BLE001 - reported by the caller, per book
+        return e
+
+
+def _build_ahead(candidates, threads=SCAN_THREADS):
+    """build_book for each candidate, in order, with up to ``threads`` reading at once.
+    A failure comes back as the exception instead of stopping the rest."""
+    if threads <= 1 or len(candidates) < 2:
+        yield from map(_build_or_error, candidates)
+        return
+    pool, pending = _pool(), deque()
+    for c in candidates:                   # bounded look-ahead keeps memory flat
+        pending.append(pool.submit(_build_or_error, c))
+        if len(pending) >= threads * 4:
+            yield pending.popleft().result()
+    while pending:
+        yield pending.popleft().result()
+
+
 OPENED_ROOT = ""   # root of books opened from a file manager, outside the library folders
 
 
@@ -406,14 +453,21 @@ class Scanner(GObject.Object):
         found = set()
         total = len(candidates)
         new_ids = {}
+        todo = []
         for n, c in enumerate(candidates, 1):
             found.add(c.path)
             old = known.get(c.path)
             if old and not full and old[1] == signature(c.files):
                 self._progress(n, total)
                 continue
+            todo.append((n, c, old))
+        # Tag reads are mostly waiting on the disk (HDD/NFS), so a few threads read
+        # ahead; the database is only touched here, in candidate order.
+        for (n, c, old), result in zip(todo, _build_ahead([c for _, c, _ in todo])):
             try:
-                data = build_book(c)
+                if isinstance(result, BaseException):
+                    raise result
+                data = result
                 book_id = self.db.upsert_book(data)
                 if old:
                     stats["updated"] += 1

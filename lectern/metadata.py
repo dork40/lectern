@@ -28,6 +28,9 @@ class FileInfo:
     tags: dict = field(default_factory=dict)
     chapters: list = field(default_factory=list)  # [(start_seconds, title)]
     has_cover: bool = False
+    # (bytes, mime) of the front cover, taken from the same mutagen read so the
+    # scanner need not reopen the file; dropped once the book is built.
+    cover: tuple = field(default=None, repr=False, compare=False)
 
 
 # --------------------------------------------------------------------------- #
@@ -396,6 +399,8 @@ def read_file(path):
             info.has_cover = bool(pictures) or bool(f.tags and f.tags.get("metadata_block_picture"))
     except Exception as e:  # noqa: BLE001
         log.warning("error parsing tags of %s: %s", path, e)
+    if info.has_cover:
+        info.cover = _cover_of(f, path)
     info.chapters = clean_chapters(info.chapters, info.duration)
     info.tags = {k: v for k, v in info.tags.items() if v not in (None, "")}
     return info
@@ -407,6 +412,11 @@ def extract_cover(path):
         f = mutagen.File(path)
     except Exception:  # noqa: BLE001
         return None
+    return _cover_of(f, path)
+
+
+def _cover_of(f, path):
+    """(bytes, mime) of the front cover of an opened mutagen file, or None."""
     if f is None or f.tags is None:
         return None
     try:

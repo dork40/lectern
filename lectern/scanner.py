@@ -230,6 +230,7 @@ def cover_cache_path(book_path, ext=".jpg"):
 def build_book(c: Candidate):
     """Read all tags for a candidate and return the dict stored by Database.upsert_book."""
     infos = [read_info(f) for f in c.files]
+    _keep_first_cover(infos)
     guess = metadata.guess_from_path(c.path.split("::")[0], c.root)
 
     def tag(*keys):
@@ -294,7 +295,19 @@ def build_book(c: Candidate):
         "fingerprint": fingerprint(c.files),
     }
     data.update(_find_cover(c, infos))
+    for i in infos:
+        i.cover = None
     return data
+
+
+def _keep_first_cover(infos):
+    """Only the first embedded cover is ever used; free the rest right away."""
+    seen = False
+    for i in infos:
+        if i.cover is not None:
+            if seen:
+                i.cover = None
+            seen = True
 
 
 def _find_cover(c, infos):
@@ -306,7 +319,7 @@ def _find_cover(c, infos):
     for i in infos:
         if not i.has_cover:
             continue
-        found = metadata.extract_cover(i.path)
+        found = i.cover if i.cover is not None else metadata.extract_cover(i.path)
         if found:
             data, mime = found
             dest = cover_cache_path(c.path, ".png" if mime == "image/png" else ".jpg")

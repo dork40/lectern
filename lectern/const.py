@@ -6,7 +6,7 @@ APP_NAME = "Lectern"
 APP_SLUG = "lectern"
 VERSION = "0.9.1"
 # bump when scanning/metadata rules change: existing libraries get one full rescan
-SCAN_VERSION = 3
+SCAN_VERSION = 4
 
 
 def _xdg(var, fallback):

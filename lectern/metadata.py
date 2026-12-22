@@ -103,7 +103,7 @@ def clean_chapters(chapters, duration):
     return out
 
 
-_sidecar_line = re.compile(r"^\s*((?:\d+:)?\d{1,2}:\d{1,2}(?:[.,]\d+)?)\s+(.*\S)\s*$")
+_sidecar_line = re.compile(r"^\s*(\d+:\d{1,2}(?::\d{1,2})?(?:[.,]\d+)?)\s+(.*\S)\s*$")
 _generic_title = re.compile(r"^(?:chapter|track|part)?\s*\d+$", re.I)
 
 
@@ -124,7 +124,7 @@ def find_chapters_file(audio_path, exclusive=False):
 
 
 def parse_chapters_text(text):
-    """``H:MM:SS[.mmm] Title`` (or ``MM:SS Title``) per line -> [(seconds, title)]."""
+    """``H:MM:SS[.mmm] Title`` (or ``MM:SS Title``, minutes may pass 99) per line -> [(seconds, title)]."""
     out = []
     for line in text.splitlines():
         m = _sidecar_line.match(line)
@@ -139,7 +139,7 @@ def parse_chapters_text(text):
 
 def read_chapters_file(path):
     try:
-        with open(path, encoding="utf-8", errors="replace") as f:
+        with open(path, encoding="utf-8-sig", errors="replace") as f:
             return parse_chapters_text(f.read())
     except OSError:
         return []

@@ -62,6 +62,8 @@ class MainWindow(Adw.ApplicationWindow):
 
         narrow = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 500sp"))
         narrow.add_setter(self.library.view_toggle, "visible", False)
+        narrow.connect("apply", lambda *_: self.mini.set_wide(False))
+        narrow.connect("unapply", lambda *_: self.mini.set_wide(True))
         self.add_breakpoint(narrow)
 
         self._setup_actions()

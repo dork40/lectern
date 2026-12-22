@@ -8,7 +8,7 @@ A calm audiobook player for Linux, built with GTK 4, libadwaita and GStreamer.
 |---|---|---|
 | ![Now playing](docs/screenshots/now-playing.png) | ![Book](docs/screenshots/book.png) | ![Sleep timer](docs/screenshots/sleep-timer.png) |
 
-<!-- Screenshots are rendered from a synthetic sample library by scripts/screenshots.sh -->
+<!-- Screenshots show a made-up library; the books and covers are invented. -->
 
 ## What it does
 
@@ -23,7 +23,9 @@ A calm audiobook player for Linux, built with GTK 4, libadwaita and GStreamer.
 - Finds covers for you, or uses the ones in your folders
 - Media keys, GNOME/KDE media widgets, Waybar and `playerctl` all work (MPRIS)
 - Listening stats: today, this week, streak, books finished
-- Follows your light/dark theme and adapts from phone width to fullscreen
+- Its own warm look in light and dark, ten more colour themes, or your desktop's colours
+- A reading light over the book you are in: on while it plays, dimming with the sleep timer
+- Adapts from phone width to fullscreen
 
 ## Install (Arch Linux)
 

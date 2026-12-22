@@ -7,8 +7,10 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, PangoCairo
 
 from .. import covers, stats, themes
 from ..sleeptimer import PRESETS
-from ..util import run_in_thread
+from ..util import format_clock, format_duration, run_in_thread
+from . import art
 from .cover import CoverImage, TEXTURES
+from .lamp import LAMP, EmptyState
 
 log = logging.getLogger(__name__)
 
@@ -17,37 +19,71 @@ log = logging.getLogger(__name__)
 # Sleep timer
 # --------------------------------------------------------------------------- #
 
+def _two_lines(first, second):
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+    box.append(Gtk.Label(label=first, css_classes=["minutes", "numeric"]))
+    box.append(Gtk.Label(label=second, css_classes=["until", "numeric"]))
+    return box
+
+
+def lights_out(seconds, now=None):
+    """The clock time ``seconds`` from now, as shown on the presets."""
+    return format_clock((now or dt.datetime.now()) + dt.timedelta(seconds=seconds))
+
+
 class SleepTimerDialog(Adw.Dialog):
     def __init__(self, app):
-        super().__init__(title="Sleep Timer", content_width=420)
+        super().__init__(title="Sleep Timer", content_width=440)
         self.app = app
         last = app.setting("sleep_last") or {}
         toolbar = Adw.ToolbarView()
         toolbar.add_top_bar(Adw.HeaderBar())
         page = Adw.PreferencesPage()
 
-        presets = Adw.PreferencesGroup(title="Stop Playback In")
+        if app.sleep.active:
+            left = app.sleep.remaining() or 0
+            running = Adw.PreferencesGroup()
+            row = Adw.ActionRow(title=f"Lights out at {lights_out(left)}",
+                                subtitle="At the end of this chapter" if app.sleep.mode == "chapter"
+                                else f"{format_duration(left)} to go")
+            row.add_prefix(Gtk.Image(icon_name="lectern-sleep-symbolic", css_classes=["accent"]))
+            running.add(row)
+            cancel = Adw.ButtonRow(title="Cancel Running Timer")
+            cancel.add_css_class("destructive-action")      # css_classes= would drop the row's own class
+            cancel.connect("activated", lambda *_: (app.sleep.cancel(), self.close()))
+            running.add(cancel)
+            page.add(running)
+
+        presets = Adw.PreferencesGroup(title="Stop playing in")
         flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True, max_children_per_line=3,
                            min_children_per_line=3, column_spacing=8, row_spacing=8)
         for m in PRESETS:
-            b = Gtk.Button(label=f"{m} min", css_classes=["pill", "timer-preset"])
+            b = Gtk.Button(child=_two_lines(f"{m} min", lights_out(m * 60)), css_classes=["timer-preset"])
             if last.get("mode") == "duration" and last.get("minutes") == m:
                 b.add_css_class("suggested-action")
             b.connect("clicked", lambda _b, m=m: self._start(minutes=m))
             flow.append(b)
         presets.add(flow)
-        chapter = Gtk.Button(label="End of Current Chapter", css_classes=["pill"], margin_top=8)
+        p = app.player
+        has_chapters = p.book is not None and len(p.book.chapters) > 0
+        note = "Needs a book with chapters"
+        if has_chapters and p.chapter is not None:
+            left = max(0, p.chapter.end - p.position) / (p.rate or 1)
+            note = f"{format_duration(left)}, {lights_out(left)}"
+        chapter = Gtk.Button(child=_two_lines("End of this chapter", note), css_classes=["timer-preset"], margin_top=8)
         if last.get("mode") == "chapter":
             chapter.add_css_class("suggested-action")
-        chapter.set_sensitive(app.player.book is not None and len(app.player.book.chapters) > 0)
+        chapter.set_sensitive(has_chapters)
         chapter.connect("clicked", lambda *_: self._start(chapter=True))
         presets.add(chapter)
         page.add(presets)
 
-        custom = Adw.PreferencesGroup(title="Custom")
+        custom = Adw.PreferencesGroup()
         total = 30 * 60
         if last.get("mode") == "duration":
             total = int(last.get("seconds", int(last.get("minutes", 30)) * 60))
+        box = Adw.ExpanderRow(title="Another length", expanded=last.get("mode") == "duration"
+                              and last.get("minutes") not in PRESETS)
         self.hours = Adw.SpinRow.new_with_range(0, 12, 1)
         self.hours.set_title("Hours")
         self.hours.set_value(total // 3600)
@@ -57,16 +93,28 @@ class SleepTimerDialog(Adw.Dialog):
         self.seconds = Adw.SpinRow.new_with_range(0, 59, 1)
         self.seconds.set_title("Seconds")
         self.seconds.set_value(total % 60)
+
+        def chosen():
+            return (int(self.hours.get_value()) * 3600 + int(self.minutes.get_value()) * 60
+                    + int(self.seconds.get_value()))
+        start = Adw.ButtonRow()
+        start.add_css_class("suggested-action")
+        start.connect("activated", lambda *_: self._start(seconds=chosen()))
+
+        def describe(*_):
+            n = chosen()
+            box.set_subtitle(f"{format_duration(n)}, until {lights_out(n)}" if n else "Pick a length")
+            start.set_title(f"Start, until {lights_out(n)}" if n else "Start")
+            start.set_sensitive(n > 0)
         for row in (self.hours, self.minutes, self.seconds):
-            custom.add(row)
-        start = Adw.ButtonRow(title="Start Custom Timer", css_classes=["suggested-action"])
-        start.connect("activated", lambda *_: self._start(seconds=int(self.hours.get_value()) * 3600
-                                                          + int(self.minutes.get_value()) * 60
-                                                          + int(self.seconds.get_value())))
-        custom.add(start)
+            row.connect("notify::value", describe)
+            box.add_row(row)
+        box.add_row(start)
+        describe()
+        custom.add(box)
         page.add(custom)
 
-        opts = Adw.PreferencesGroup(title="When the Timer Ends")
+        opts = Adw.PreferencesGroup(title="When it ends")
         fade = Adw.SwitchRow(title="Fade Out", subtitle="Lower the volume gradually at the end",
                              active=bool(app.setting("sleep_fade")))
         fade.connect("notify::active", lambda r, _p: app.set_setting("sleep_fade", r.get_active()))
@@ -99,20 +147,13 @@ class SleepTimerDialog(Adw.Dialog):
         page.add(opts)
 
         if app.screen.available:
-            dark = Adw.PreferencesGroup(title="When the Timer Starts")
+            dark = Adw.PreferencesGroup(title="When it starts")
             screen = Adw.SwitchRow(title="Turn Off Screen and Keyboard Light",
                                    subtitle="They come back when you touch the keyboard or mouse",
                                    active=bool(app.setting("sleep_screen_off")))
             screen.connect("notify::active", lambda r, _p: app.set_setting("sleep_screen_off", r.get_active()))
             dark.add(screen)
             page.add(dark)
-
-        if app.sleep.active:
-            cancel_group = Adw.PreferencesGroup()
-            cancel = Adw.ButtonRow(title="Cancel Running Timer", css_classes=["destructive-action"])
-            cancel.connect("activated", lambda *_: (app.sleep.cancel(), self.close()))
-            cancel_group.add(cancel)
-            page.add(cancel_group)
 
         toolbar.set_content(page)
         self.set_child(toolbar)
@@ -149,11 +190,11 @@ class ResultTile(Gtk.FlowBoxChild):
         self.picture.set_cover(None, result.title, result.author)
         box.append(self.picture)
         box.append(Gtk.Label(label=result.title, xalign=0, ellipsize=3, max_width_chars=1, width_request=140,
-                             css_classes=["caption-heading"]))
-        box.append(Gtk.Label(label=result.author or "—", xalign=0, ellipsize=3, max_width_chars=1,
-                             width_request=140, css_classes=["caption", "dim-label"]))
-        box.append(Gtk.Label(label=f"{result.source} · {int(result.score * 100)}% match", xalign=0,
-                             css_classes=["caption", "dim-label"]))
+                             css_classes=["row-title"]))
+        box.append(Gtk.Label(label=result.author or "Unknown author", xalign=0, ellipsize=3, max_width_chars=1,
+                             width_request=140, css_classes=["quiet"]))
+        box.append(Gtk.Label(label=f"{int(result.score * 100)}% match, {result.source}", xalign=0, ellipsize=3,
+                             max_width_chars=1, width_request=140, css_classes=["quiet"]))
         self.set_child(box)
         self.set_tooltip_text(f"{result.title}\n{result.author}\n{result.source}")
         run_in_thread(lambda: covers.fetch_image([result.thumb_url], min_bytes=200),
@@ -193,25 +234,20 @@ class CoverPickerDialog(Adw.Dialog):
         toolbar.add_top_bar(search_box)
 
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
-        spinner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, valign=Gtk.Align.CENTER)
-        spinner.append(Adw.Spinner(width_request=40, height_request=40))
-        spinner.append(Gtk.Label(label="Searching iTunes, Open Library and Google Books…", css_classes=["dim-label"]))
-        self.stack.add_named(spinner, "loading")
+        self.stack.add_named(EmptyState("Looking for covers", "In iTunes, Open Library and Google Books.",
+                                        Adw.Spinner(width_request=28, height_request=28), size=180), "loading")
         self.flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.SINGLE, homogeneous=True, valign=Gtk.Align.START,
                                 max_children_per_line=6, min_children_per_line=2, halign=Gtk.Align.CENTER, column_spacing=12,
                                 row_spacing=12, margin_start=12, margin_end=12, margin_top=6, margin_bottom=12)
         self.flow.connect("selected-children-changed", lambda f: self.apply.set_sensitive(bool(f.get_selected_children())))
         self.flow.connect("child-activated", lambda *_: self._on_apply())
         self.stack.add_named(Gtk.ScrolledWindow(child=self.flow, hscrollbar_policy=Gtk.PolicyType.NEVER), "results")
-        self.empty = Adw.StatusPage(icon_name="system-search-symbolic", title="No Covers Found",
-                                    description="Try different search words, or choose an image file.")
+        self.empty = EmptyState("No covers found", "Try different words, or choose an image file.", lit=False, size=180)
         self.stack.add_named(self.empty, "empty")
-        offline = Adw.StatusPage(icon_name="lectern-offline-symbolic", title="You're Offline",
-                                 description="Cover search needs an internet connection.")
         retry = Gtk.Button(label="Try Again", css_classes=["pill"], halign=Gtk.Align.CENTER)
         retry.connect("clicked", lambda *_: self.search())
-        offline.set_child(retry)
-        self.stack.add_named(offline, "offline")
+        self.stack.add_named(EmptyState("You're offline", "Cover search needs an internet connection.", retry,
+                                        lit=False, size=180), "offline")
         toolbar.set_content(self.stack)
         self.set_child(toolbar)
         self.search()
@@ -267,7 +303,7 @@ class CoverPickerDialog(Adw.Dialog):
         def failed(e):
             self.apply.set_sensitive(True)
             self.stack.set_visible_child_name("results")
-            self.app.toast("Could not download that cover" + (" — you seem to be offline"
+            self.app.toast("Could not download that cover" + (", you seem to be offline"
                                                               if isinstance(e, covers.NetworkError) else ""))
         run_in_thread(work, callback=done, error_callback=failed)
 
@@ -409,6 +445,59 @@ def _switch(title, subtitle, value, on_change):
     return row
 
 
+class _Swatch(Gtk.DrawingArea):
+    """A theme in miniature: its background, a cover with a line of text, and the lamp's light."""
+
+    def __init__(self, palette):
+        super().__init__(content_width=96, content_height=58, hexpand=True)
+        self.palette = palette
+        self.set_draw_func(self._draw)
+
+    def _draw(self, _area, cr, w, h):
+        p = self.palette
+        art.rounded_rect(cr, 0, 0, w, h, 7)
+        cr.clip()
+        colours = [art.rgb(c) for c in (p.bg, p.surface2, p.text, p.muted, p.accent, p.shade or p.accent)]
+        bg, raised, text, muted, accent, shade = colours
+        cr.set_source_rgb(*bg)
+        cr.paint()
+        art.rounded_rect(cr, 9, 10, h - 20, h - 20, 4)
+        cr.set_source_rgb(*shade)
+        cr.fill()
+        x = h
+        for y, width, colour, tall in ((13, .82, text, 5), (24, .55, muted, 4), (h - 17, 1, raised, 5)):
+            art.rounded_rect(cr, x, y, (w - x - 9) * width, tall, 2.5)
+            cr.set_source_rgb(*colour)
+            cr.fill()
+        art.rounded_rect(cr, x, h - 17, (w - x - 9) * .5, 5, 2.5)
+        cr.set_source_rgb(*accent)
+        cr.fill()
+
+
+class ThemePicker(Gtk.FlowBox):
+    def __init__(self, app):
+        super().__init__(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True, min_children_per_line=2,
+                         max_children_per_line=4, column_spacing=6, row_spacing=6)
+        manager = Adw.StyleManager.get_default()
+        own = themes.by_id(themes.DEFAULT, manager.get_dark())
+        plain = themes.Palette("system", "System", "Follow your desktop's light/dark and accent colour",
+                               "#000000", "#242428", "#303036", "#46464E", "#46464E", "#FFFFFF", "#A8A8B0",
+                               "#8AB4F8", "#000000", "#8FD6A0")
+        first = None
+        for p in (own, plain) + themes.PALETTES:
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+            box.append(_Swatch(p))
+            box.append(Gtk.Label(label=p.name, ellipsize=3))
+            b = Gtk.ToggleButton(child=box, css_classes=["flat", "swatch"], tooltip_text=p.blurb)
+            if first is None:
+                first = b
+            else:
+                b.set_group(first)
+            b.set_active(app.setting("theme") == p.id)
+            b.connect("toggled", lambda b, tid=p.id: b.get_active() and app.set_theme(tid))
+            self.append(b)
+
+
 class PreferencesDialog(Adw.PreferencesDialog):
     def __init__(self, app, window):
         super().__init__(search_enabled=False)
@@ -449,28 +538,17 @@ class PreferencesDialog(Adw.PreferencesDialog):
             sleep.add(_switch("Screen and Keyboard Light Off When Timer Starts", None, s("sleep_screen_off"),
                               lambda v: setv("sleep_screen_off", v)))
         page.add(sleep)
-        look = Adw.PreferencesGroup(title="Appearance")
-        choices = [("system", "System", "Follow your desktop's light/dark and accent colour")] + \
-            [(t.id, t.name, t.blurb) for t in themes.PALETTES]
-        theme_row = Adw.ComboRow(title="Theme", model=Gtk.StringList.new([c[1] for c in choices]))
-        ids = [c[0] for c in choices]
-        current = s("theme") if s("theme") in ids else "system"
-        theme_row.set_selected(ids.index(current))
-        theme_row.set_subtitle(choices[ids.index(current)][2])
-
-        def on_theme(row, _p):
-            i = row.get_selected()
-            if 0 <= i < len(ids):
-                row.set_subtitle(choices[i][2])
-                app.set_theme(ids[i])
-        theme_row.connect("notify::selected", on_theme)
-        look.add(theme_row)
-        page.add(look)
         general = Adw.PreferencesGroup(title="Window")
         general.add(_switch("Keep Playing When Closed", "Closing the window while a book plays keeps it playing; "
                             "use media keys or reopen Lectern", s("background_playback"),
                             lambda v: setv("background_playback", v)))
         page.add(general)
+        self.add(page)
+
+        page = Adw.PreferencesPage(title="Look", icon_name="applications-graphics-symbolic")
+        look = Adw.PreferencesGroup(title="Colours")
+        look.add(ThemePicker(app))
+        page.add(look)
         self.add(page)
 
         page = Adw.PreferencesPage(title="Library", icon_name="folder-music-symbolic")
@@ -532,9 +610,11 @@ class PreferencesDialog(Adw.PreferencesDialog):
 # Listening statistics
 # --------------------------------------------------------------------------- #
 
-class _BarChart(Gtk.DrawingArea):
+class _Shelf(Gtk.DrawingArea):
+    """The last two weeks as books on a shelf: one spine a day, as tall as the time listened."""
+
     def __init__(self, days):
-        super().__init__(content_height=150, hexpand=True)
+        super().__init__(content_height=176, hexpand=True)
         self.days = days
         self.set_draw_func(self._draw)
         self.update_property([Gtk.AccessibleProperty.LABEL],
@@ -542,37 +622,52 @@ class _BarChart(Gtk.DrawingArea):
                               ", ".join(f"{d.strftime('%a %d')}: {int(s // 60)} min" for d, s in days)])
 
     def _draw(self, _area, cr, w, h):
-        style = Adw.StyleManager.get_default()
-        accent = style.get_accent_color_rgba()
         fg = self.get_color()
-        label_h = 18
-        top = 14
+        text = (fg.red, fg.green, fg.blue)
+        label_h, top, board = 20, 20, 5
+        floor = h - label_h - board
         peak = max([s for _, s in self.days] + [1800])  # at least a 30 min scale
         n = len(self.days)
         slot = w / n
-        bar_w = min(26, slot * 0.6)
+        book_w = min(34, slot * 0.78)
         layout = self.create_pango_layout("")
+        accent = art.rgb(LAMP.palette.accent) if LAMP.palette else LAMP.shade
+        spines = (LAMP.shade, art.mix(LAMP.shade, LAMP.metal, 0.55), art.mix(LAMP.shade, (0, 0, 0), 0.30),
+                  art.mix(LAMP.metal, (0, 0, 0), 0.25))
+        best = max(range(n), key=lambda i: self.days[i][1])
         for i, (day, secs) in enumerate(self.days):
-            x = i * slot + (slot - bar_w) / 2
-            bh = (h - label_h - top) * secs / peak
+            today = i == n - 1
+            x = i * slot + (slot - book_w) / 2
+            bh = (floor - top) * secs / peak
             if secs > 0:
-                bh = max(bh, 3)
-                r = min(6, bar_w / 2, bh / 2)
-                y = h - label_h - bh
-                cr.new_sub_path()
-                cr.arc(x + r, y + r, r, 3.1416, 1.5 * 3.1416)
-                cr.arc(x + bar_w - r, y + r, r, 1.5 * 3.1416, 0)
-                cr.line_to(x + bar_w, h - label_h)
-                cr.line_to(x, h - label_h)
-                cr.close_path()
-                is_today = i == n - 1
-                cr.set_source_rgba(accent.red, accent.green, accent.blue, 1.0 if is_today else 0.55)
-                cr.fill()
+                bh = max(bh, 7)
+                colour = accent if today else spines[(i * 7 + 3) % 4]
+                art.rounded_rect(cr, x, floor - bh, book_w, bh + 3, 3)
+                cr.save()
+                cr.clip()
+                cr.set_source_rgb(*colour)
+                cr.paint()
+                cr.set_source_rgba(1, 1, 1, 0.28)          # bands on the spine
+                if bh > 34:
+                    cr.rectangle(x, floor - bh + 8, book_w, 3)
+                    cr.rectangle(x, floor - 13, book_w, 3)
+                    cr.fill()
+                cr.restore()
+            if secs > 0 and (today or i == best):
+                minutes = int(secs // 60)
+                layout.set_text(f"{minutes // 60}:{minutes % 60:02d}" if minutes >= 60 else f"{minutes}m", -1)
+                _ink, r = layout.get_pixel_extents()
+                cr.move_to(x + (book_w - r.width) / 2, floor - bh - r.height - 1)
+                cr.set_source_rgb(*text)
+                PangoCairo.show_layout(cr, layout)
             layout.set_text(day.strftime("%a")[0], -1)
-            _ink, logical = layout.get_pixel_extents()
-            cr.move_to(i * slot + (slot - logical.width) / 2, h - label_h + 2)
-            cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.55)
+            _ink, r = layout.get_pixel_extents()
+            cr.move_to(i * slot + (slot - r.width) / 2, h - label_h + 3)
+            cr.set_source_rgba(*text, 1.0 if today else 0.75)
             PangoCairo.show_layout(cr, layout)
+        cr.set_source_rgba(*text, 0.30)
+        art.rounded_rect(cr, 0, floor, w, board, 2)
+        cr.fill()
 
 
 class StatsDialog(Adw.Dialog):
@@ -587,38 +682,43 @@ class StatsDialog(Adw.Dialog):
         toolbar.add_top_bar(Adw.HeaderBar())
         page = Adw.PreferencesPage()
 
-        summary = Adw.PreferencesGroup()
-        grid = Gtk.Grid(column_homogeneous=True, column_spacing=12, row_spacing=12, margin_bottom=6)
-        tiles = (("Today", stats.hours_minutes(by_day.get(today.isoformat(), 0))),
-                 ("This Week", stats.hours_minutes(week)),
-                 ("Day Streak", str(stats.streak(db.listening_days(), today))),
-                 ("Total", stats.hours_minutes(db.listening_total())),
-                 ("Books Finished", str(db.finished_count())))
-        for i, (label, value) in enumerate(tiles):
-            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, css_classes=["card", "stat-tile"])
-            box.append(Gtk.Label(label=value, css_classes=["title-2", "numeric"]))
-            box.append(Gtk.Label(label=label, css_classes=["caption", "dim-label"]))
-            grid.attach(box, i % 3, i // 3, 1, 1)
-        summary.add(grid)
-        page.add(summary)
+        lead = Adw.PreferencesGroup()
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        box.append(Gtk.Label(label=stats.hours_minutes(week), xalign=0, css_classes=["stat-lead", "numeric"]))
+        box.append(Gtk.Label(label=f"this week, {stats.hours_minutes(by_day.get(today.isoformat(), 0))} of it today",
+                             xalign=0, wrap=True, css_classes=["numeric"]))
+        box.append(_Shelf(days))
+        if not any(s for _, s in days):
+            box.append(Gtk.Label(label="Each day you listen puts a book on this shelf.", xalign=0, wrap=True,
+                                 css_classes=["quiet"], margin_top=8))
+        lead.add(box)
+        page.add(lead)
 
-        chart = Adw.PreferencesGroup(title="Last Two Weeks")
-        frame = Gtk.Box(css_classes=["card"], margin_bottom=6)
-        inner = _BarChart(days)
-        inner.set_margin_top(12)
-        inner.set_margin_bottom(8)
-        inner.set_margin_start(12)
-        inner.set_margin_end(12)
-        frame.append(inner)
-        chart.add(frame)
-        page.add(chart)
+        streak = stats.streak(db.listening_days(), today)
+        finished = db.finished_count()
+        facts = Gtk.Box(homogeneous=True, spacing=12)
+        for value, label in ((str(streak), "day in a row" if streak == 1 else "days in a row"),
+                             (str(finished), "book finished" if finished == 1 else "books finished"),
+                             (stats.hours_minutes(db.listening_total()), "in total")):
+            cell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+            cell.append(Gtk.Label(label=value, xalign=0, css_classes=["stat-value", "numeric"], wrap=True))
+            cell.append(Gtk.Label(label=label, xalign=0, css_classes=["quiet"], wrap=True))
+            facts.append(cell)
+        group = Adw.PreferencesGroup()
+        group.add(facts)
+        page.add(group)
 
         top = db.listening_by_book(5)
         if top:
-            books = Adw.PreferencesGroup(title="Most Listened")
-            for _id, title, secs in top:
+            books = Adw.PreferencesGroup(title="Most listened")
+            for book_id, title, secs in top:
                 row = Adw.ActionRow(title=GLib.markup_escape_text(title))
-                row.add_suffix(Gtk.Label(label=stats.hours_minutes(secs), css_classes=["dim-label", "numeric"]))
+                cover = CoverImage(40, css="small")
+                cover.set_valign(Gtk.Align.CENTER)
+                book = db.get_book(book_id)
+                cover.set_cover(book.cover_path if book else None, title, book.author if book else "")
+                row.add_prefix(cover)
+                row.add_suffix(Gtk.Label(label=stats.hours_minutes(secs), css_classes=["quiet", "numeric"]))
                 books.add(row)
             page.add(books)
         toolbar.set_content(page)

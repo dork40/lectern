@@ -74,7 +74,7 @@ DEFAULT_SETTINGS = {
     "group": "none",
     "filter": "all",
     "rate": 1.0,
-    "theme": "system",
+    "theme": "lamplight",
     "last_book": None,
     "onboarded": False,
     "window_size": None,

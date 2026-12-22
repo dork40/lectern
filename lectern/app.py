@@ -111,14 +111,24 @@ class Application(Adw.Application):
         self._theme_css = Gtk.CssProvider()
         Gtk.StyleContext.add_provider_for_display(display, self._theme_css, Gtk.STYLE_PROVIDER_PRIORITY_USER)
         self.apply_theme(self.setting("theme"))
+        manager = Adw.StyleManager.get_default()
+        manager.connect("notify::dark", lambda *_: self.apply_theme(self.setting("theme")))
+        if hasattr(manager.props, "accent_color_rgba"):
+            manager.connect("notify::accent-color-rgba", lambda *_: self.apply_theme(self.setting("theme")))
 
     def apply_theme(self, theme_id):
-        """"system" follows the desktop's light/dark and accent; anything else is a fixed palette."""
-        palette = themes.by_id(theme_id)
+        """"system" follows the desktop's light/dark and accent, "lamplight" only light/dark;
+        anything else is a fixed palette."""
+        from .ui.lamp import LAMP
         manager = Adw.StyleManager.get_default()
+        if theme_id in (themes.SYSTEM, themes.DEFAULT) and manager.get_color_scheme() != Adw.ColorScheme.DEFAULT:
+            manager.set_color_scheme(Adw.ColorScheme.DEFAULT)
+        palette = themes.by_id(theme_id, manager.get_dark())
+        LAMP.set_palette(palette)
         if palette is None:
             self._theme_css.load_from_string("")
-            manager.set_color_scheme(Adw.ColorScheme.DEFAULT)
+        elif theme_id == themes.DEFAULT:
+            self._theme_css.load_from_string(themes.css_for(palette))
         else:
             self._theme_css.load_from_string(themes.css_for(palette))
             manager.set_color_scheme(Adw.ColorScheme.FORCE_LIGHT if palette.light else Adw.ColorScheme.FORCE_DARK)

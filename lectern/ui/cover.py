@@ -6,11 +6,10 @@ import math
 import os
 from concurrent.futures import ThreadPoolExecutor
 
-import cairo
-
 from gi.repository import GdkPixbuf, Gdk, GLib, Graphene, Gsk, Gtk, Pango, PangoCairo
 
 from ..const import THUMB_CACHE
+from . import art
 
 log = logging.getLogger(__name__)
 _scale = None
@@ -147,81 +146,53 @@ class TextureCache:
 TEXTURES = TextureCache()
 
 
-def placeholder_colors(title, author):
-    h = int(hashlib.md5(f"{title}|{author}".encode()).hexdigest()[:8], 16)
-    hue = (h % 360) / 360
-    c1 = colorsys.hls_to_rgb(hue, 0.42, 0.55)
-    c2 = colorsys.hls_to_rgb((hue + 0.09 + (h >> 12) % 40 / 400) % 1, 0.28, 0.6)
-    return c1, c2
-
-
 def draw_placeholder(cr, width, height, title, author):
-    c1, c2 = placeholder_colors(title, author)
-    grad = cairo.LinearGradient(0, 0, width, height)
-    grad.add_color_stop_rgb(0, *c1)
-    grad.add_color_stop_rgb(1, *c2)
-    cr.set_source(grad)
-    cr.paint()
-
-    # soft decorative circle
-    cr.set_source_rgba(1, 1, 1, 0.07)
-    cr.arc(width * 0.85, height * 0.15, width * 0.45, 0, 2 * math.pi)
-    cr.fill()
-
-    if width < 90:
-        # Too small for a title: show initials instead.
-        words = [w for w in (title or "?").split() if w[:1].isalnum()]
-        initials = "".join(w[0] for w in words[:2]).upper() or "?"
-        layout = PangoCairo.create_layout(cr)
-        font = Pango.FontDescription.from_string("Sans Bold")
-        font.set_absolute_size(width * 0.38 * Pango.SCALE)
-        layout.set_font_description(font)
-        layout.set_text(initials, -1)
-        _, ext = layout.get_pixel_extents()
-        cr.move_to((width - ext.width) / 2 - ext.x, (height - ext.height) / 2 - ext.y)
-        cr.set_source_rgba(1, 1, 1, 0.95)
-        PangoCairo.show_layout(cr, layout)
+    """A small drawn scene, picked from the title, with the title set in its sky."""
+    if width < 90:       # too small for words: only the picture, moved up into view
+        cr.save()
+        cr.translate(-width * 0.25, -height * 0.5)
+        art.draw_scene(cr, width * 1.5, height * 1.5, title or "Untitled", author)
+        cr.restore()
         return
-
-    pad = width * 0.1
+    ink = art.draw_scene(cr, width, height, title or "Untitled", author)
+    pad = width * 0.09
+    room = height * 0.33                    # the scenes leave this much sky
     layout = PangoCairo.create_layout(cr)
     layout.set_width(int((width - 2 * pad) * Pango.SCALE))
-    layout.set_wrap(Pango.WrapMode.WORD_CHAR)
-    layout.set_ellipsize(Pango.EllipsizeMode.END)
-    layout.set_height(-4)  # at most four lines
-    font = Pango.FontDescription.from_string("Sans Bold")
-    font.set_absolute_size(max(8, width * 0.105) * Pango.SCALE)
+    layout.set_wrap(Pango.WrapMode.WORD)
+    font = Pango.FontDescription.from_string("Adwaita Sans, Cantarell, Sans Heavy")
     layout.set_font_description(font)
     layout.set_text(title or "Untitled", -1)
-    cr.move_to(pad, pad * 1.2)
-    cr.set_source_rgba(1, 1, 1, 0.96)
+    for share in (0.135, 0.115, 0.095, 0.08):        # the largest size that fits
+        font.set_absolute_size(max(8, width * share) * Pango.SCALE)
+        layout.set_font_description(font)
+        _, ext = layout.get_pixel_extents()
+        if ext.height <= room and ext.width <= width - 2 * pad:
+            break
+    else:
+        layout.set_wrap(Pango.WrapMode.WORD_CHAR)
+        layout.set_ellipsize(Pango.EllipsizeMode.END)
+        layout.set_height(int(room * Pango.SCALE))
+    cr.move_to(pad, pad * 0.85)
+    cr.set_source_rgb(*ink.text)
     PangoCairo.show_layout(cr, layout)
-
-    if author:
-        small = PangoCairo.create_layout(cr)
-        small.set_width(int((width - 2 * pad) * Pango.SCALE))
-        small.set_ellipsize(Pango.EllipsizeMode.END)
-        f2 = Pango.FontDescription.from_string("Sans")
-        f2.set_absolute_size(max(7, width * 0.07) * Pango.SCALE)
-        small.set_font_description(f2)
-        small.set_text(author, -1)
-        _, l2 = small.get_pixel_extents()
-        cr.move_to(pad, height - pad - l2.height)
-        cr.set_source_rgba(1, 1, 1, 0.78)
-        PangoCairo.show_layout(cr, small)
 
 
 class CoverImage(Gtk.Widget):
-    """Fixed-size square cover with rounded corners; gradient placeholder until art loads."""
+    """Square cover with rounded corners; a drawn scene until (or unless) there is art.
 
-    RADII = {"small": 6, "hero": 12, "large": 18}
+    fluid=True fills the width it is given and stays square; ``size`` is then its natural width.
+    """
 
-    def __init__(self, size=160, css="", load_size=None):
-        super().__init__(halign=Gtk.Align.CENTER, valign=Gtk.Align.START,
+    RADII = {"small": 5, "large": 12}
+
+    def __init__(self, size=160, css="", load_size=None, fluid=False):
+        super().__init__(halign=Gtk.Align.FILL if fluid else Gtk.Align.CENTER, valign=Gtk.Align.START,
                          css_classes=["cover"] + ([css] if css else []))
         self.size = size
+        self.fluid = fluid
         self.load_size = (load_size or size) * display_scale()
-        self.radius = self.RADII.get(css, 10)
+        self.radius = self.RADII.get(css, 8)
         self._title = self._author = ""
         self._path = None
         self._texture = None
@@ -230,7 +201,15 @@ class CoverImage(Gtk.Widget):
         self.size = size
         self.queue_resize()
 
-    def do_measure(self, _orientation, _for_size):
+    def do_get_request_mode(self):
+        return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH if self.fluid else Gtk.SizeRequestMode.CONSTANT_SIZE
+
+    def do_measure(self, orientation, for_size):
+        if self.fluid:
+            if orientation == Gtk.Orientation.HORIZONTAL:
+                return min(120, self.size), self.size, -1, -1
+            if for_size > 0:
+                return for_size, for_size, -1, -1
         return self.size, self.size, -1, -1
 
     def set_book(self, book):

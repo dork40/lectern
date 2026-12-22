@@ -50,6 +50,17 @@ def test_chain_applies_tone():
 
 
 # --------------------------------------------------------------- chapters
+def test_chapters_text_minutes_past_99():
+    assert metadata.parse_chapters_text("99:00 Nine\n100:00 Ten\n1250:15.5 Last") == [
+        (5940.0, "Nine"), (6000.0, "Ten"), (75015.5, "Last")]
+
+
+def test_chapters_file_saved_by_notepad_keeps_its_first_chapter(tmp_path):
+    f = tmp_path / "chapters.txt"
+    f.write_bytes("\ufeff0:00 Prologue\r\n1:00 One\r\n".encode())
+    assert metadata.read_chapters_file(str(f)) == [(0.0, "Prologue"), (60.0, "One")]
+
+
 def test_parse_chapters_text():
     text = "0:00:00.000 Opening\n1:02:03.5 Chapter Two\n  12:30 Short form\nnot a line\n"
     assert metadata.parse_chapters_text(text) == [(0.0, "Opening"), (3723.5, "Chapter Two"), (750.0, "Short form")]

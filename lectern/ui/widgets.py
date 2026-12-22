@@ -43,7 +43,7 @@ class ToolFace(Gtk.Box):
     """What the tool buttons under the transport show: an icon (or a value) above its name."""
 
     def __init__(self, caption, icon=None, value=None):
-        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=3, halign=Gtk.Align.CENTER)
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=3, halign=Gtk.Align.CENTER, valign=Gtk.Align.END)
         if icon:
             self.top = Gtk.Image(icon_name=icon, height_request=20)
         else:

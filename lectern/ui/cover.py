@@ -195,6 +195,7 @@ class CoverImage(Gtk.Widget):
         self.radius = self.RADII.get(css, 8)
         self._title = self._author = ""
         self._path = None
+        self._missing = False
         self._texture = None
 
     def set_size(self, size):
@@ -218,6 +219,7 @@ class CoverImage(Gtk.Widget):
     def set_cover(self, path, title="", author=""):
         self._title, self._author = title, author
         self._path = path
+        self._missing = False
         self._texture = TEXTURES.lookup(path, self.load_size) if path else None
         if path and self._texture is None:
             TEXTURES.load(path, self.load_size, lambda tex, p=path: self._loaded(p, tex))
@@ -231,6 +233,7 @@ class CoverImage(Gtk.Widget):
     def _loaded(self, path, texture):
         if path == self._path:
             self._texture = texture
+            self._missing = texture is None
             self.queue_draw()
 
     def do_snapshot(self, snapshot):
@@ -248,6 +251,11 @@ class CoverImage(Gtk.Widget):
             dw, dh = tw * scale, th * scale
             bounds = Graphene.Rect().init((w - dw) / 2, (h - dh) / 2, dw, dh)
             snapshot.append_scaled_texture(tex, Gsk.ScalingFilter.TRILINEAR, bounds)
+        elif self._path and not self._missing:       # art is on its way: one flat colour, not a whole scene
+            wait = Gdk.RGBA()
+            wait.red, wait.green, wait.blue = art.scene_for(self._title or "Untitled", self._author)[1].sky
+            wait.alpha = 1.0
+            snapshot.append_color(wait, rect)
         else:
             cr = snapshot.append_cairo(rect)
             draw_placeholder(cr, w, h, self._title, self._author)

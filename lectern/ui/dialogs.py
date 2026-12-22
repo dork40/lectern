@@ -48,7 +48,8 @@ class SleepTimerDialog(Adw.Dialog):
                                 else f"{format_duration(left)} to go")
             row.add_prefix(Gtk.Image(icon_name="lectern-sleep-symbolic", css_classes=["accent"]))
             running.add(row)
-            cancel = Adw.ButtonRow(title="Cancel Running Timer", css_classes=["destructive-action"])
+            cancel = Adw.ButtonRow(title="Cancel Running Timer")
+            cancel.add_css_class("destructive-action")      # css_classes= would drop the row's own class
             cancel.connect("activated", lambda *_: (app.sleep.cancel(), self.close()))
             running.add(cancel)
             page.add(running)
@@ -96,7 +97,8 @@ class SleepTimerDialog(Adw.Dialog):
         def chosen():
             return (int(self.hours.get_value()) * 3600 + int(self.minutes.get_value()) * 60
                     + int(self.seconds.get_value()))
-        start = Adw.ButtonRow(css_classes=["suggested-action"])
+        start = Adw.ButtonRow()
+        start.add_css_class("suggested-action")
         start.connect("activated", lambda *_: self._start(seconds=chosen()))
 
         def describe(*_):
@@ -686,6 +688,9 @@ class StatsDialog(Adw.Dialog):
         box.append(Gtk.Label(label=f"this week, {stats.hours_minutes(by_day.get(today.isoformat(), 0))} of it today",
                              xalign=0, wrap=True, css_classes=["numeric"]))
         box.append(_Shelf(days))
+        if not any(s for _, s in days):
+            box.append(Gtk.Label(label="Each day you listen puts a book on this shelf.", xalign=0, wrap=True,
+                                 css_classes=["quiet"], margin_top=8))
         lead.add(box)
         page.add(lead)
 

@@ -287,9 +287,10 @@ class LibraryPage(Adw.NavigationPage):
         # filters: in the header when there is room, on their own row when there isn't
         strip = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.filters = self._make_filters(margin_top=2, margin_bottom=8, halign=Gtk.Align.CENTER)
+        self.filters.set_active_name(self.filter)
         self.header_filters = self._make_filters(valign=Gtk.Align.CENTER)
         self.filters.bind_property("active-name", self.header_filters, "active-name",
-                                   GObject.BindingFlags.BIDIRECTIONAL)
+                                   GObject.BindingFlags.BIDIRECTIONAL | GObject.BindingFlags.SYNC_CREATE)
         self.filters.connect("notify::active-name", self._on_filter)
         self.header = header
         strip.append(self.filters)
@@ -327,17 +328,21 @@ class LibraryPage(Adw.NavigationPage):
                                         Adw.Spinner(width_request=28, height_request=28)), "loading")
         toolbar.set_content(self.stack)
         # With room to spare: filters move into the header, other open books sit beside the current one
-        self.wide = self.compact = False
+        # The first layout is a guess from the saved window size, so it is usually built only once;
+        # the breakpoints below have the last word.
+        width = (s("window_size") or (1100, 0))[0]
+        self.wide, self.compact = width >= 860, width <= 560
+        self._bp = {"wide": False, "compact": False}
         bp_bin = Adw.BreakpointBin(width_request=360, height_request=400, child=toolbar)
         wide = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("min-width: 860sp"))
-        wide.connect("apply", lambda *_: self._set_wide(True))
-        wide.connect("unapply", lambda *_: self._set_wide(False))
+        wide.connect("apply", lambda *_: self._on_breakpoint("wide", True))
+        wide.connect("unapply", lambda *_: self._on_breakpoint("wide", False))
         bp_bin.add_breakpoint(wide)
         narrow = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 560sp"))
         for prop in ("margin-start", "margin-end"):
             narrow.add_setter(self.content, prop, 12)
-        narrow.connect("apply", lambda *_: self._set_compact(True))
-        narrow.connect("unapply", lambda *_: self._set_compact(False))
+        narrow.connect("apply", lambda *_: self._on_breakpoint("compact", True))
+        narrow.connect("unapply", lambda *_: self._on_breakpoint("compact", False))
         bp_bin.add_breakpoint(narrow)
         self.set_child(bp_bin)
 
@@ -361,6 +366,7 @@ class LibraryPage(Adw.NavigationPage):
         app.sleep.connect("changed", lambda *_: self._refresh_glow())
         app.player.connect("position-changed", self._on_position)
         self.connect("map", self._sync_progress)
+        self.connect("map", lambda *_: GLib.timeout_add(120, self._check_layout))
         self.reload()
 
     # ----------------------------------------------------------- building
@@ -396,15 +402,15 @@ class LibraryPage(Adw.NavigationPage):
         self._cache = {k: w for k, w in self._cache.items() if k in live}
         self.rebuild()
 
-    def _set_wide(self, wide):
-        if wide != self.wide:
-            self.wide = wide
-            self._relayout()
+    def _on_breakpoint(self, name, on):
+        self._bp[name] = on
+        self._check_layout()
 
-    def _set_compact(self, compact):
-        if compact != self.compact:
-            self.compact = compact
+    def _check_layout(self):
+        if (self.wide, self.compact) != (self._bp["wide"], self._bp["compact"]):
+            self.wide, self.compact = self._bp["wide"], self._bp["compact"]
             self._relayout()
+        return False
 
     def _relayout(self):
         """Rebuild for a new width. Focus moves on when its widget goes away; don't let that scroll the page."""
@@ -444,6 +450,19 @@ class LibraryPage(Adw.NavigationPage):
         return sorted(books, key=key, reverse=reverse)
 
     def rebuild(self):
+        # let go of focus first: removing the focused widget leaves the viewport following focus
+        # everywhere, and the page then jumps when a dialog opens
+        root = self.get_root()
+        focus = root.get_focus() if root is not None else None
+        if focus is None or not focus.is_ancestor(self.content):
+            self._rebuild()
+            return
+        root.set_focus(None)
+        self._rebuild()
+        if focus.get_root() is root:            # a tile that is still there keeps the keyboard's place
+            focus.grab_focus()
+
+    def _rebuild(self):
         self._widgets.clear()
         child = self.content.get_first_child()
         while child:

@@ -52,7 +52,7 @@ class _LampArt(Gtk.Widget):
     """Draws the lamp and its light. Redraws only when the brightness, size or theme changes."""
 
     def __init__(self, size, radius=12, book=False):
-        super().__init__(can_target=False, accessible_role=Gtk.AccessibleRole.PRESENTATION)
+        super().__init__(can_target=False, accessible_role=Gtk.AccessibleRole.PRESENTATION, css_classes=["lamp"])
         self.size, self.radius, self.book = size, radius, book
         self.glow = 0.0
         self._handler = 0
@@ -84,6 +84,9 @@ class _LampArt(Gtk.Widget):
         w, h = self.get_width(), self.get_height()
         if w <= 0 or h <= 0:
             return
+        if LAMP.palette is None:         # "System": the accent as the desktop's own stylesheet sets it
+            c = self.get_color()
+            LAMP.shade = (c.red, c.green, c.blue)
         # the halo may spill a little past the edges
         cr = snapshot.append_cairo(Graphene.Rect().init(-12, -12, w + 24, h + 24))
         s = self.size

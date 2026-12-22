@@ -83,9 +83,15 @@ class BookDetailPage(Adw.NavigationPage):
                     self.meta_label, self.left_label):
             bp.add_setter(lbl, "xalign", 0.5)
             bp.add_setter(lbl, "justify", Gtk.Justification.CENTER)
+        bp.add_setter(self.play_button, "halign", Gtk.Align.CENTER)
         bp.connect("apply", lambda *_: self.cover.set_size(210))
         bp.connect("unapply", lambda *_: self.cover.set_size(264))
         bp_bin.add_breakpoint(bp)
+        # short windows: keep the play button in view
+        short = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("min-width: 720.1sp and max-height: 600sp"))
+        short.connect("apply", lambda *_: self.cover.set_size(150))
+        short.connect("unapply", lambda *_: self.cover.set_size(264))
+        bp_bin.add_breakpoint(short)
 
         self._handlers = [
             (app.player, app.player.connect("state-changed", lambda *_: self._sync_playing())),

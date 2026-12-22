@@ -29,6 +29,8 @@ progressbar.on-cover { margin: 0 8px 8px 8px; }
 progressbar.on-cover > trough { background-color: rgba(0, 0, 0, 0.55); padding: 2px; }
 progressbar.on-cover > trough > progress { background-color: var(--lamp-glow); }
 
+.lamp { color: var(--accent-bg-color); }
+
 /* ---- library ---- */
 flowboxchild.book-tile-child { padding: 0; border-radius: 10px; background: none; }
 .book-tile { transition: opacity 160ms ease; }
@@ -69,11 +71,11 @@ button.mini-play {
 }
 
 /* ---- skip buttons: the number has to be readable ---- */
-button.skip { min-width: 40px; min-height: 40px; padding: 0; -gtk-icon-size: 31px; }
+button.skip { min-width: 40px; min-height: 40px; padding: 0; -gtk-icon-size: 2.1em; }
 .skip-seconds { font-size: 0.68em; font-weight: 800; margin-top: 2px; }
-button.np-skip { min-width: 56px; min-height: 56px; -gtk-icon-size: 40px; }
+button.np-skip { min-width: 56px; min-height: 56px; -gtk-icon-size: 2.75em; }
 .np-skip .skip-seconds { font-size: 0.92em; margin-top: 3px; }
-button.np-fine { min-width: 44px; min-height: 44px; -gtk-icon-size: 30px; }
+button.np-fine { min-width: 44px; min-height: 44px; -gtk-icon-size: 2.05em; }
 .np-fine .skip-seconds { font-size: 0.74em; }
 
 /* ---- now playing ---- */
@@ -93,8 +95,9 @@ button.np-play {
 }
 button.np-play:active { transform: scale(0.95); }
 button.np-small { min-width: 40px; min-height: 40px; padding: 0; }
-.tool, .tool > button { padding: 7px 1px; border-radius: 10px; min-width: 50px; }
-.tool > button { margin: -7px -1px; background: none; }
+.tool, .tool > button { padding: 7px 3px; border-radius: 10px; min-width: 52px; }
+.tool > button { margin: -7px -3px; background: none; }
+.tool image { -gtk-icon-size: 1.15em; }
 .tool-value { font-weight: 700; }
 .tool-caption { font-size: 0.78em; font-weight: 500; opacity: 0.86; }
 .np-panel {

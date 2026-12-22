@@ -186,7 +186,7 @@ class NowPlayingView(Adw.BreakpointBin):
             controls.append(b)
         body.append(controls)
 
-        tools = Gtk.Box(spacing=2, halign=Gtk.Align.CENTER, homogeneous=True, margin_top=18)
+        tools = Adw.WrapBox(child_spacing=0, line_spacing=4, align=0.5, margin_top=18)   # wraps with large text
         tools.append(SpeedButton(app))
         self.audio_button = AudioButton(app)
         tools.append(self.audio_button)

@@ -84,6 +84,7 @@ class BookDetailPage(Adw.NavigationPage):
         for condition, args in (
                 ("min-width: 621sp and max-height: 600sp", (190,)),                  # short: keep Play in view
                 ("max-width: 620sp", (220, True)),                                   # narrow: one centred column
+                ("min-width: 420sp and max-width: 620sp and max-height: 460sp", (130,)),     # short with large text
                 ("min-width: 1040sp and min-height: 601sp", (300, False, True))):    # wide: chapters beside the book
             bp = Adw.Breakpoint.new(Adw.BreakpointCondition.parse(condition))
             bp.connect("apply", lambda _b, a=args: self._arrange(*a))

@@ -108,7 +108,16 @@ class SpeedButton(Gtk.MenuButton):
         self.app = app
         self.face = ToolFace("Speed", value="1.0×")
         self.set_child(self.face)
+        self._syncing = False
+        self.scale = None
         pop = Gtk.Popover()
+        pop.connect("show", lambda *_: self.scale is None and self._build(pop))      # built when first opened
+        self.set_popover(pop)
+        app.player.connect("rate-changed", lambda *_: self._sync())
+        self._sync()
+
+    def _build(self, pop):
+        app = self.app
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=12, margin_bottom=12,
                       margin_start=12, margin_end=12, width_request=280)
         self.value_label = Gtk.Label(css_classes=["title-2", "numeric"])
@@ -134,17 +143,16 @@ class SpeedButton(Gtk.MenuButton):
             group.append(skip)
             box.append(group)
         pop.set_child(box)
-        self.set_popover(pop)
-        self._syncing = False
-        app.player.connect("rate-changed", lambda *_: self._sync())
         self._sync()
 
     def _sync(self):
         rate = self.app.player.rate
+        self.face.top.set_label(fmt_rate(rate))
+        if self.scale is None:
+            return
         self._syncing = True
         self.scale.set_value(rate)
         self._syncing = False
-        self.face.top.set_label(fmt_rate(rate))
         self.value_label.set_label(fmt_rate(rate))
 
     def _on_scale(self, scale):
@@ -160,8 +168,15 @@ class AudioButton(Gtk.MenuButton):
                          css_classes=["flat", "tool"])
         self.set_child(ToolFace("Sound", icon="audio-volume-high-symbolic"))
         self.app = app
+        self._syncing = False
+        self.boost = None
         pop = Gtk.Popover()
-        pop.connect("show", lambda *_: self._sync())
+        pop.connect("show", lambda *_: self._build(pop) if self.boost is None else self._sync())      # built when first opened
+        self.set_popover(pop)
+        app.player.connect("book-changed", lambda *_: self._sync())
+        self._sync()
+
+    def _build(self, pop):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=12, margin_bottom=12,
                       margin_start=12, margin_end=12, width_request=320)
         head = Gtk.Box(spacing=6)
@@ -210,9 +225,6 @@ class AudioButton(Gtk.MenuButton):
         scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True,
                                     max_content_height=620, child=box)
         pop.set_child(scroll)
-        self.set_popover(pop)
-        self._syncing = False
-        app.player.connect("book-changed", lambda *_: self._sync())
         self._sync()
 
     def _tone_slider(self, box, title, detail, lo, hi, step, fmt, compact=False):
@@ -264,6 +276,9 @@ class AudioButton(Gtk.MenuButton):
 
     def _sync(self):
         settings, per_book = self.app.effects_for(self.app.player.book)
+        self._update_label(settings)
+        if self.boost is None:
+            return
         self._syncing = True
         self.boost.set_value(settings.boost * 100)
         self.clarity.set_active(settings.voice_clarity)
@@ -281,10 +296,10 @@ class AudioButton(Gtk.MenuButton):
         self.per_book.set_active(per_book)
         self.per_book.set_sensitive(self.app.player.book is not None)
         self._syncing = False
-        self._update_label(settings)
 
     def _update_label(self, settings):
-        self.boost_label.set_label(f"{round(settings.boost * 100)}%")
+        if self.boost is not None:
+            self.boost_label.set_label(f"{round(settings.boost * 100)}%")
         if settings.active:
             self.add_css_class("accent")
         else:

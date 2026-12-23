@@ -383,8 +383,9 @@ class NowPlayingView(Adw.BreakpointBin):
         text = f"{pct}% · {format_duration(left)} left"
         if abs(p.rate - 1.0) > 0.01:
             text = f"{pct}% · {format_duration(left / p.rate)} left at {p.rate:g}×"
-        self.book_left.set_label(text)
-        self.book_left.set_tooltip_text(f"{format_duration(left)} left in the book")
+        if text != self.book_left.get_label():
+            self.book_left.set_label(text)
+            self.book_left.set_tooltip_text(f"{format_duration(left)} left in the book")
 
     def _on_scrub(self, scale, _scroll, value):
         start, end = self._bounds()

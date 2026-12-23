@@ -646,7 +646,7 @@ class _BarChart(Gtk.DrawingArea):
                     minutes = int(secs // 60)
                     layout.set_text(f"{minutes // 60}:{minutes % 60:02d}" if minutes >= 60 else f"{minutes}m", -1)
                     _ink, r = layout.get_pixel_extents()
-                    cr.move_to(x + (bar_w - r.width) / 2, y - r.height - 1)
+                    cr.move_to(min(x + (bar_w - r.width) / 2, w - r.width), y - r.height - 1)
                     cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.9)
                     PangoCairo.show_layout(cr, layout)
             layout.set_text(day.strftime("%a")[0], -1)

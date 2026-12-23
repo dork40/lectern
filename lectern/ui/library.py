@@ -65,7 +65,7 @@ class BookTile(Gtk.FlowBoxChild):
         super().__init__(css_classes=["book-tile-child"])
         self.book = book
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1, css_classes=["book-tile"])
-        self.overlay = Gtk.Overlay(margin_bottom=8, css_classes=["tile-cover"])
+        self.overlay = Gtk.Overlay(margin_bottom=8, css_classes=["tile-cover"], overflow=Gtk.Overflow.HIDDEN)
         self.cover = CoverImage(size, load_size=230, fluid=True)
         self.cover.set_book(book)
         self.overlay.set_child(self.cover)
@@ -108,11 +108,11 @@ class HoverPlay:
         self.flow = flow
         self.button = None
         motion = Gtk.EventControllerMotion()
-        motion.connect("motion", lambda _c, x, y: self._move(flow.get_child_at_pos(int(x), int(y))))
-        motion.connect("leave", lambda *_: self._move(None))
+        motion.connect("motion", lambda _c, x, y: self.move(flow.get_child_at_pos(int(x), int(y))))
+        motion.connect("leave", lambda *_: self.move(None))
         flow.add_controller(motion)
 
-    def _move(self, tile):
+    def move(self, tile):
         if tile is self.tile:
             return
         if self.button is None:
@@ -228,7 +228,8 @@ class SmallCard(Gtk.Button):
         super().__init__(css_classes=["flat", "small-card"], valign=Gtk.Align.START)
         self.book = book
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        overlay = Gtk.Overlay(margin_bottom=6)
+        overlay = Gtk.Overlay(margin_bottom=6, css_classes=["tile-cover"], overflow=Gtk.Overflow.HIDDEN,
+                              halign=Gtk.Align.CENTER)
         cover = CoverImage(size, load_size=164)
         cover.set_book(book)
         overlay.set_child(cover)
@@ -259,6 +260,7 @@ class LibraryPage(Adw.NavigationPage):
         self.app = app
         self.window = window
         self.books = []
+        self._hovers = []
         self._widgets = {}       # book id -> [widgets with update()]
         self._cache = {}         # (view, id, display fields) -> reusable tile/row widget
         self._search_source = 0
@@ -271,6 +273,7 @@ class LibraryPage(Adw.NavigationPage):
         toolbar = Adw.ToolbarView(top_bar_style=Adw.ToolbarStyle.FLAT)
         header = Adw.HeaderBar()
         self.title_widget = Adw.WindowTitle(title="Library")
+        self.no_title = Gtk.Box()
         header.set_title_widget(self.title_widget)
 
         self.search_button = Gtk.ToggleButton(icon_name="system-search-symbolic", tooltip_text="Search (Ctrl+F)")
@@ -311,7 +314,8 @@ class LibraryPage(Adw.NavigationPage):
         self.view_toggle.set_active_name(self.view)
         self.view_toggle.connect("notify::active-name", self._on_view_toggled)
         header.pack_end(self.view_toggle)
-        header.pack_end(TimerIndicator(app))
+        self.timer = TimerIndicator(app)
+        header.pack_end(self.timer)
         toolbar.add_top_bar(header)
 
         # search bar
@@ -455,8 +459,12 @@ class LibraryPage(Adw.NavigationPage):
     def _place_filters(self):
         # a running sleep timer needs the space in a middling window
         inside = bool(self.books) and (self.level == 2 or self.level == 1 and not self.app.sleep.active)
-        self.header.set_title_widget(self.header_filters if inside else self.title_widget)
+        cramped = not self.level and self.app.sleep.active          # phone width: the countdown takes the title's place
+        self.header.set_title_widget(self.header_filters if inside else self.no_title if cramped
+                                     else self.title_widget)
+        self.timer.cancel.set_visible(self.level > 0)               # the timer dialog, a click away, has it too
         self.filters.set_visible(not inside)
+        self.timer.extend.set_visible(self.level > 0)
 
     def _show_all(self):
         self.search_entry.set_text("")
@@ -504,6 +512,9 @@ class LibraryPage(Adw.NavigationPage):
             focus.grab_focus()
 
     def _rebuild(self):
+        for hover in self._hovers:          # tiles are reused; don't leave the play button on one
+            hover.move(None)
+        self._hovers.clear()
         self._widgets.clear()
         child = self.content.get_first_child()
         while child:
@@ -579,7 +590,7 @@ class LibraryPage(Adw.NavigationPage):
             tile = self._cached(b, self._make_tile)
             flow.append(tile)
             self._widgets.setdefault(b.id, []).append(tile)
-        flow.hover = HoverPlay(flow, self.app.play_book)
+        self._hovers.append(HoverPlay(flow, self.app.play_book))
         flow.connect("child-activated", lambda _f, tile: self.window.show_book(tile.book))
         return flow
 
@@ -588,8 +599,11 @@ class LibraryPage(Adw.NavigationPage):
                         key=lambda b: b.last_played, reverse=True)[:12]
         if not recent:
             return
-        size = (108, 132, 160)[self.level]
+        size = (92, 132, 160)[self.level]
         hero = HeroCard(self.app, recent[0], size)
+        if not self.level:
+            hero.add_css_class("compact")
+            hero.set_spacing(14)
         self._widgets.setdefault(recent[0].id, []).append(hero)
         click = Gtk.GestureClick()
         click.connect("released", lambda *_: self.window.show_book(hero.book))

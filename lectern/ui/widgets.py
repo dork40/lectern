@@ -80,8 +80,9 @@ class TimerIndicator(Gtk.Stack):
         open_btn.set_child(content)
         running.append(open_btn)
         running.append(self.extend)
-        running.append(Gtk.Button(icon_name="window-close-symbolic", action_name="app.sleep-cancel",
-                                  tooltip_text="Cancel Sleep Timer", css_classes=["flat", "circular"]))
+        self.cancel = Gtk.Button(icon_name="window-close-symbolic", action_name="app.sleep-cancel",
+                                 tooltip_text="Cancel Sleep Timer", css_classes=["flat", "circular"])
+        running.append(self.cancel)
         self.add_named(running, "running")
 
         app.sleep.connect("changed", lambda *_: self._sync())

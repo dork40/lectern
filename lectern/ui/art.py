@@ -1,4 +1,4 @@
-"""Pictures for books without a cover: one of ten small scenes in one of twelve gradients, by title.
+"""Pictures for books without a cover: one of nine small scenes in one of twelve gradients, by title.
 
 Plain cairo functions with no widgets, so they can be tested and rendered to files.
 """
@@ -10,6 +10,19 @@ from dataclasses import dataclass
 from functools import lru_cache
 
 import cairo
+
+
+def rgb(hex_colour):
+    return tuple(int(hex_colour[i:i + 2], 16) / 255 for i in (1, 3, 5))
+
+
+def rounded_rect(cr, x, y, w, h, r):
+    cr.new_sub_path()
+    cr.arc(x + w - r, y + r, r, -math.pi / 2, 0)
+    cr.arc(x + w - r, y + h - r, r, 0, math.pi / 2)
+    cr.arc(x + r, y + h - r, r, math.pi / 2, math.pi)
+    cr.arc(x + r, y + r, r, math.pi, 1.5 * math.pi)
+    cr.close_path()
 
 
 def mix(a, b, t):
@@ -200,33 +213,6 @@ def scene_peaks(cr, w, h, ink, rnd):
     _hills(cr, w, h, .90, .025, rnd, ink.near)
 
 
-def scene_street(cr, w, h, ink, rnd):
-    x = w * rnd.choice((.28, .72))
-    cr.set_source_rgb(*ink.near)
-    cr.rectangle(0, h * .90, w, h * .1)
-    cr.fill()
-    cr.set_source_rgba(*ink.spot, .30)
-    cr.move_to(x, h * .52)
-    cr.line_to(x + w * .24, h * .90)
-    cr.line_to(x - w * .24, h * .90)
-    cr.close_path()
-    cr.fill()
-    cr.set_source_rgb(*ink.near)
-    cr.rectangle(x - w * .012, h * .53, w * .024, h * .38)
-    cr.fill()
-    _poly(cr, ink.spot, (x - w * .04, h * .47), (x + w * .04, h * .47), (x + w * .028, h * .55), (x - w * .028, h * .55))
-    _poly(cr, ink.near, (x - w * .055, h * .475), (x, h * .43), (x + w * .055, h * .475))
-    d = -1 if x > w / 2 else 1                      # a bench under it
-    bx = x + d * w * .30
-    cr.set_source_rgb(*ink.far)
-    for yy in (.74, .775, .83):
-        cr.rectangle(bx - w * .12, h * yy, w * .24, h * .02)
-        cr.fill()
-    for k in (-.09, .075):
-        cr.rectangle(bx + w * k, h * .74, w * .016, h * .16)
-        cr.fill()
-
-
 def scene_planet(cr, w, h, ink, rnd):
     for _ in range(26):
         _disc(cr, rnd.random() * w, h * rnd.uniform(.42, .98), w * rnd.uniform(.003, .008), ink.spot, .8)
@@ -300,8 +286,8 @@ def scene_desert(cr, w, h, ink, rnd):
         cr.stroke()
 
 
-SCENES = (scene_lighthouse, scene_cottage, scene_city, scene_pines, scene_boat, scene_peaks, scene_street,
-          scene_planet, scene_wire, scene_desert)
+SCENES = (scene_lighthouse, scene_cottage, scene_city, scene_pines, scene_boat, scene_peaks, scene_planet,
+          scene_wire, scene_desert)
 
 
 def scene_for(title, author):

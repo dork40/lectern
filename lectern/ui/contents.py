@@ -1,5 +1,4 @@
-"""Chapters and bookmarks of one book in a single switchable list, used beside the player on wide windows and on the book page.
-"""
+"""Chapters and bookmarks of one book in a switchable list: beside the player on wide windows, and on the book page."""
 from gi.repository import Adw, GLib, Gtk
 
 from ..util import format_time

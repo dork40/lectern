@@ -2,6 +2,7 @@
 from gi.repository import Adw, Gdk, GLib, Graphene, Gsk, Gtk
 
 from ..util import format_duration, format_time
+from .art import mix
 from .bookmarks import BookmarkList
 from .contents import ChapterList, ContentsPanel
 from .cover import LIGHT, TEXTURES, CoverImage, book_color, color_stop, rgba, tint
@@ -24,18 +25,15 @@ def on_screen(widget):
     return not (int(surface.get_state()) & _HIDDEN_STATES)
 
 
-def mix(a, b, t):
-    return tuple(x + (y - x) * t for x, y in zip(a, b))
-
-
 class CoverLight(Gtk.Widget):
     """The room behind the player, lit by the cover: bright around it, falling off to the edges."""
 
     # how much of the light the veil holds back at the cover, on the way out and in the corners
     VEIL = {True: (0.46, 0.76, 0.90), False: (0.62, 0.82, 0.92)}
 
-    def __init__(self):
+    def __init__(self, faint=False):
         super().__init__(hexpand=True, vexpand=True, can_target=False)
+        self.faint = faint           # only a glow on the theme's plain background
         self.source = None           # the widget the light comes from
         self.texture = None
         self.color = None
@@ -61,6 +59,8 @@ class CoverLight(Gtk.Widget):
         """The theme's own background, leaning towards the cover."""
         ok, bg = self.get_style_context().lookup_color("window_bg_color")
         base = (bg.red, bg.green, bg.blue) if ok else ((0.12,) * 3 if dark else (0.95,) * 3)
+        if self.faint:
+            return base
         return mix(base, tint(self.color, dark), 0.62 if dark else 0.7) if self.color else base
 
     def do_snapshot(self, snapshot):
@@ -77,14 +77,14 @@ class CoverLight(Gtk.Widget):
             if ok and bounds.get_width() > 0:
                 x, y = bounds.get_x() + bounds.get_width() / 2, bounds.get_y() + bounds.get_height() / 2
         if self.texture is not None:
-            side = max(w, h) * 1.3
+            side = 2 * max(x, w - x, y, h - y)          # reaches every corner, with the cover in the middle
             snapshot.push_clip(rect)
             snapshot.append_scaled_texture(self.texture, Gsk.ScalingFilter.LINEAR,
                                            Graphene.Rect().init(x - side / 2, y - side / 2, side, side))
             snapshot.pop()
         elif self.color:
             snapshot.append_color(rgba(self.color, 0.6), rect)
-        near, mid, far = self.VEIL[dark]
+        near, mid, far = (0.70, 0.90, 1.0) if self.faint else self.VEIL[dark]
         reach = max(w, h) * 0.78
         snapshot.append_radial_gradient(rect, Graphene.Point().init(x, y), reach, reach, 0, 1,
                                         [color_stop(0, rgba(wall, near)), color_stop(0.42, rgba(wall, mid)),
@@ -197,7 +197,7 @@ class NowPlayingView(Adw.BreakpointBin):
         column.append(prog)
 
         # big hop, small hop, play, small hop, big hop
-        controls = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER, margin_top=14)
+        self.controls = controls = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER, margin_top=14)
         self.back = SkipButton(app, forward=False, css_classes=["np-skip"])
         self.fine_back = SkipButton(app, forward=False, css_classes=["np-fine"], fine=True)
         self.play = Gtk.Button(icon_name="media-playback-start-symbolic", css_classes=["circular", "np-play"],
@@ -210,7 +210,7 @@ class NowPlayingView(Adw.BreakpointBin):
             controls.append(b)
         column.append(controls)
 
-        tools = Adw.WrapBox(child_spacing=4, line_spacing=4, align=0.5, margin_top=14)   # wraps with large text
+        self.tools = tools = Adw.WrapBox(child_spacing=2, line_spacing=4, align=0.5, margin_top=14)   # wraps with large text
         tools.append(SpeedButton(app))
         self.audio_button = AudioButton(app)
         tools.append(self.audio_button)
@@ -291,8 +291,13 @@ class NowPlayingView(Adw.BreakpointBin):
         self.bookmarks_button.set_visible(not panel)
 
     def _set_compact(self, compact):
-        """Phone width: a running timer has to fit beside the window buttons."""
+        """Phone width: the controls, and a running timer beside the window buttons, have to fit."""
+        self.controls.set_spacing(3 if compact else 8)
+        self.body.set_margin_start(16 if compact else 24)
+        self.body.set_margin_end(16 if compact else 24)
+        self.tools.set_child_spacing(0 if compact else 2)
         self.timer.extend.set_visible(not compact)
+        self.timer.cancel.set_visible(not compact)
         if self.dark_button is not None:
             self.dark_button.set_visible(not compact)
 

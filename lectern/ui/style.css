@@ -30,11 +30,12 @@
 progressbar.thin > trough,
 progressbar.thin > trough > progress { min-height: 4px; border-radius: 99px; }
 progressbar.thin > trough { background-color: alpha(currentColor, 0.16); }
-progressbar.on-cover { margin: 0 8px 8px 8px; }
-progressbar.on-cover > trough {
-  background-color: rgba(0, 0, 0, 0.62);
-  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.62);
-}
+progressbar.on-cover > trough,
+progressbar.on-cover > trough > progress { min-height: 5px; border-radius: 0; }
+progressbar.on-cover > trough { background-color: rgba(0, 0, 0, 0.58); }
+
+/* on black themes a dialog needs an edge */
+floating-sheet > sheet { outline: 1px solid alpha(currentColor, 0.10); outline-offset: -1px; }
 
 /* ---- library ---- */
 .filters { margin-left: 2px; margin-right: 2px; }
@@ -42,11 +43,17 @@ progressbar.on-cover > trough {
 
 flowboxchild.book-tile-child { padding: 0; border-radius: 12px; background: none; }
 flowboxchild.book-tile-child:focus-visible { outline: none; }
-.tile-cover { transition: transform 170ms ease-out; }
-flowboxchild.book-tile-child .cover { transition: box-shadow 170ms ease-out; }
-flowboxchild.book-tile-child:hover .tile-cover { transform: translateY(-3px); }
-flowboxchild.book-tile-child:hover .cover { box-shadow: 0 3px 8px alpha(black, 0.32), 0 14px 30px alpha(black, 0.38); }
-flowboxchild.book-tile-child:focus-visible .cover {
+.tile-cover {
+  border-radius: 10px;
+  box-shadow: 0 1px 2px alpha(black, 0.30), 0 6px 16px alpha(black, 0.22);
+  transition: transform 170ms ease-out, box-shadow 170ms ease-out;
+}
+.tile-cover > .cover { border-radius: 0; box-shadow: none; }
+flowboxchild.book-tile-child:hover .tile-cover {
+  transform: translateY(-3px);
+  box-shadow: 0 3px 8px alpha(black, 0.32), 0 14px 30px alpha(black, 0.38);
+}
+flowboxchild.book-tile-child:focus-visible .tile-cover {
   box-shadow: 0 0 0 2px var(--window-bg-color), 0 0 0 5px var(--accent-color);
 }
 flowboxchild.book-tile-child:active .tile-cover { transform: scale(0.98); }
@@ -61,7 +68,7 @@ flowboxchild.book-tile-child:active .tile-cover { transform: scale(0.98); }
 }
 @keyframes tile-play-in { from { opacity: 0; transform: scale(0.8); } to { opacity: 1; transform: none; } }
 button.tile-play {
-  margin: 0 10px 20px 0;
+  margin: 0 10px 14px 0;
   min-width: 40px;
   min-height: 40px;
   padding: 0;
@@ -92,6 +99,10 @@ button.hero-play {
   box-shadow: 0 4px 14px alpha(black, 0.30);
   transition: transform 150ms ease;
 }
+
+.hero-card.compact { padding: 12px 14px 12px 12px; }
+.compact .hero-title { font-size: 1.25em; }
+.compact button.hero-play { min-width: 46px; min-height: 46px; -gtk-icon-size: 18px; }
 button.hero-play:active { transform: scale(0.94); }
 button.small-card { padding: 4px; border-radius: 14px; font-weight: normal; }
 .small-title { font-size: 0.94em; font-weight: 700; }
@@ -166,8 +177,8 @@ button.np-play:hover { box-shadow: 0 8px 28px alpha(black, 0.42); transform: sca
 button.np-play:active { transform: scale(0.95); }
 button.np-small { min-width: 38px; min-height: 38px; padding: 0; }
 
-.tool, .tool > button { padding: 6px 8px; border-radius: 12px; min-width: 48px; }
-.tool > button { margin: -6px -8px; background: none; }
+.tool, .tool > button { padding: 6px 5px; border-radius: 12px; min-width: 48px; }
+.tool > button { margin: -6px -5px; background: none; }
 .tool image { -gtk-icon-size: 1.15em; }
 .tool-value { font-weight: 800; }
 .tool-caption { font-size: 0.8em; font-weight: 500; color: color-mix(in srgb, currentColor 82%, transparent); }
@@ -191,6 +202,12 @@ button.np-small { min-width: 38px; min-height: 38px; padding: 0; }
 .heard-chapter { color: color-mix(in srgb, currentColor 74%, transparent); }
 .current-chapter { font-weight: 700; background-color: alpha(var(--accent-bg-color), 0.18); }
 
+/* ---- book page ---- */
+.book-title { font-size: 1.9em; font-weight: 800; letter-spacing: -0.01em; }
+.book-author { font-size: 1.15em; font-weight: 600; }
+.book-series { font-weight: 700; color: var(--accent-color); }
+button.resume { padding: 10px 24px 10px 20px; border-radius: 99px; font-weight: 700; }
+
 /* ---- sleep timer ---- */
 .timer-pill { background-color: alpha(var(--accent-bg-color), 0.20); border-radius: 99px; padding: 0 2px; }
 .timer-pill button { border-radius: 99px; min-height: 30px; }
@@ -204,7 +221,8 @@ button.small-pill { padding: 4px 10px; }
 .cover-result { padding: 6px; }
 
 /* ---- stats ---- */
-.stat-tile { padding: 14px 6px; }
+.stat-tile { padding: 14px 4px; }
+.stat-value { font-size: 1.3em; font-weight: 800; }
 
 /* ---- theme swatches ---- */
 button.swatch { padding: 6px; border-radius: 14px; font-weight: 500; }

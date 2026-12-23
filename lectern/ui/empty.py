@@ -5,16 +5,7 @@ from gi.repository import Gtk
 
 from . import art
 
-FAN = ((-13, -0.62, "Paper Harbour"), (13, 0.62, "Winter Orchard"), (0, 0, "Quiet Orchard"))
-
-
-def _rounded(cr, x, y, w, h, r):
-    cr.new_sub_path()
-    cr.arc(x + w - r, y + r, r, -math.pi / 2, 0)
-    cr.arc(x + w - r, y + h - r, r, 0, math.pi / 2)
-    cr.arc(x + r, y + h - r, r, math.pi / 2, math.pi)
-    cr.arc(x + r, y + r, r, math.pi, 1.5 * math.pi)
-    cr.close_path()
+FAN = ((-13, -0.62, "River Song"), (13, 0.62, "Winter Orchard"), (0, 0, "First Light"))
 
 
 class CoverFan(Gtk.DrawingArea):
@@ -31,10 +22,10 @@ class CoverFan(Gtk.DrawingArea):
             cr.translate(w / 2 + shift * self.size, h / 2 + (self.size * 0.08 if angle else 0))
             cr.rotate(math.radians(angle))
             for grow, alpha in ((5, 0.10), (3, 0.14), (1, 0.20)):       # soft edge, so they lie on each other
-                _rounded(cr, -s / 2 - grow, -s / 2 - grow + 3, s + 2 * grow, s + 2 * grow, 10 + grow)
+                art.rounded_rect(cr, -s / 2 - grow, -s / 2 - grow + 3, s + 2 * grow, s + 2 * grow, 10 + grow)
                 cr.set_source_rgba(0, 0, 0, alpha)
                 cr.fill()
-            _rounded(cr, -s / 2, -s / 2, s, s, 10)
+            art.rounded_rect(cr, -s / 2, -s / 2, s, s, 10)
             cr.clip()
             cr.translate(-s / 2, -s / 2)
             art.draw_scene(cr, s, s, title, "")

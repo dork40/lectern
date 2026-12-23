@@ -239,8 +239,11 @@ class CoverImage(Gtk.Widget):
 
     def do_measure(self, orientation, for_size):
         horizontal = orientation == Gtk.Orientation.HORIZONTAL
-        if self.fluid and not horizontal and for_size > 0:
-            return for_size, for_size, -1, -1
+        if self.fluid:
+            if horizontal:
+                return min(120, self.size), self.size, -1, -1
+            side = for_size if for_size > 0 else self.size
+            return side, side, -1, -1
         if self.min_size:
             if horizontal and for_size > 0:
                 side = min(for_size, self.size)

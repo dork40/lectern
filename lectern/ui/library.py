@@ -56,30 +56,33 @@ def time_left_text(book):
     return f"{format_duration(book.duration - book.position)} left"
 
 
-class BookTile(Gtk.FlowBoxChild):
-    """Grid cell: cover, thin progress bar, title, author."""
+TILE_SIZES = (152, 180)      # narrowest cover in the grid, normal and wide windows; columns share the rest evenly
 
-    def __init__(self, book, size=164):
+
+class BookTile(Gtk.FlowBoxChild):
+    """Grid cell, as wide as its column: cover, thin progress bar, title, author."""
+
+    def __init__(self, book, size=TILE_SIZES[0]):
         super().__init__(css_classes=["book-tile-child"])
         self.book = book
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, css_classes=["book-tile"],
-                      halign=Gtk.Align.CENTER)
+                      halign=Gtk.Align.FILL)
         overlay = Gtk.Overlay()
-        self.cover = CoverImage(size)
+        self.cover = CoverImage(size, load_size=round(size * 1.3), fluid=True)
         self.cover.set_book(book)
         overlay.set_child(self.cover)
         self.badge = Gtk.Image(icon_name="lectern-finished-symbolic", css_classes=["finished-badge"],
                                halign=Gtk.Align.END, valign=Gtk.Align.START, margin_top=8, margin_end=8)
         overlay.add_overlay(self.badge)
         box.append(overlay)
-        self.progress = Gtk.ProgressBar(css_classes=["thin"], width_request=size)
+        self.progress = Gtk.ProgressBar(css_classes=["thin"])
         box.append(self.progress)
         title = Gtk.Label(label=book.title, xalign=0, ellipsize=3, lines=2, wrap=True, max_width_chars=1,
-                          css_classes=["tile-title"], width_request=size)
+                          css_classes=["tile-title"])
         title.set_wrap_mode(2)
         box.append(title)
         box.append(Gtk.Label(label=book.author or "Unknown author", xalign=0, ellipsize=3, max_width_chars=1,
-                             css_classes=["tile-author", "dim-label", "caption"], width_request=size))
+                             css_classes=["tile-author", "dim-label", "caption"]))
         self.set_child(box)
         self.set_tooltip_text(f"{book.title}\n{book.author}" if book.author else book.title)
         self.update(book)
@@ -128,16 +131,17 @@ class BookRow(Adw.ActionRow):
 class HeroCard(Gtk.Box):
     """The most recently played book, large."""
 
-    def __init__(self, app, book):
+    def __init__(self, app, book, cover_size=132):
         super().__init__(spacing=18, css_classes=["hero-card"])
         self.app = app
         self.book = book
-        cover = CoverImage(132, css="hero")
+        cover = CoverImage(cover_size, css="hero", load_size=132)
         cover.set_book(book)
         cover.set_valign(Gtk.Align.CENTER)
         self.append(cover)
         info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, valign=Gtk.Align.CENTER, hexpand=True)
-        info.append(Gtk.Label(label="Continue Listening", xalign=0, css_classes=["caption-heading", "accent"]))
+        info.append(Gtk.Label(label="Continue Listening", xalign=0, css_classes=["caption-heading", "accent"],
+                              ellipsize=3))
         info.append(Gtk.Label(label=book.title, xalign=0, wrap=True, css_classes=["title-2"], lines=2, ellipsize=3))
         if book.author:
             info.append(Gtk.Label(label=book.author, xalign=0, css_classes=["dim-label"], ellipsize=3))
@@ -244,7 +248,8 @@ class LibraryPage(Adw.NavigationPage):
         self.view_toggle.set_active_name(self.view)
         self.view_toggle.connect("notify::active-name", self._on_view_toggled)
         header.pack_end(self.view_toggle)
-        header.pack_end(TimerIndicator(app))
+        self.timer = TimerIndicator(app)
+        header.pack_end(self.timer)
         toolbar.add_top_bar(header)
 
         # search bar
@@ -285,7 +290,7 @@ class LibraryPage(Adw.NavigationPage):
         nobooks = Adw.StatusPage(icon_name="folder-music-symbolic", title="No Audiobooks Yet",
                                  description="Put .m4b, .mp3, .opus, .flac or .ogg books (or folders of them) "
                                              "into your library folder. Lectern adds them automatically.")
-        box = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER)
+        box = Adw.WrapBox(child_spacing=12, line_spacing=12, align=0.5)
         box.append(Gtk.Button(label="Rescan", action_name="app.rescan", css_classes=["pill"]))
         box.append(Gtk.Button(label="Add Another Folder…", action_name="app.add-folder", css_classes=["pill"]))
         nobooks.set_child(box)
@@ -305,7 +310,7 @@ class LibraryPage(Adw.NavigationPage):
         toolbar.set_content(self.stack)
         # Wide windows (maximised / fullscreen): bigger covers, Continue Listening laid out side by side
         self.wide = False
-        bp_bin = Adw.BreakpointBin(width_request=360, height_request=400, child=toolbar)
+        bp_bin = Adw.BreakpointBin(width_request=360, height_request=260, child=toolbar)
         wide = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("min-width: 1100sp"))
         wide.connect("apply", lambda *_: self._set_wide(True))
         wide.connect("unapply", lambda *_: self._set_wide(False))
@@ -329,6 +334,7 @@ class LibraryPage(Adw.NavigationPage):
         app.scanner.connect("finished", lambda *_: self.scan_revealer.set_reveal_child(False))
         app.player.connect("state-changed", lambda *_: self._refresh_playing())
         app.player.connect("position-changed", self._on_position)
+        app.sleep.connect("changed", lambda *_: self._sync_title())
         self.connect("map", self._sync_progress)
         self.reload()
 
@@ -351,6 +357,15 @@ class LibraryPage(Adw.NavigationPage):
         page.set_child(box)
         return page
 
+    def set_compact(self, compact):
+        """Phone-width window; a running timer then needs the room of the page title."""
+        self.timer.set_compact(compact)
+        self._sync_title()
+        self.rebuild()       # with a smaller cover on the Continue Listening card
+
+    def _sync_title(self):
+        self.title_widget.set_visible(not (self.timer.compact and self.app.sleep.active))
+
     def focus_search(self):
         self.search_button.set_active(True)
         self.search_entry.grab_focus()
@@ -358,7 +373,7 @@ class LibraryPage(Adw.NavigationPage):
     def reload(self):
         self.books = self.app.db.all_books()
         live = {self._cache_key(v, b) for b in self.books for v in ("grid", "list")}
-        live |= {("grid", size) + k[2:] for k in live for size in (164, 196)}
+        live |= {("grid", size) + k[2:] for k in live for size in TILE_SIZES}
         self._cache = {k: w for k, w in self._cache.items() if k in live}
         self.rebuild()
 
@@ -369,7 +384,7 @@ class LibraryPage(Adw.NavigationPage):
 
     @property
     def tile_size(self):
-        return 196 if self.wide else 164
+        return TILE_SIZES[self.wide]
 
     def _cache_key(self, view, b):
         size = self.tile_size if view == "grid" else 0
@@ -469,8 +484,8 @@ class LibraryPage(Adw.NavigationPage):
             lb.connect("row-activated", lambda _lb, row: self.window.show_book(row.book))
             return lb
         flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True, valign=Gtk.Align.START,
-                           column_spacing=12, row_spacing=18, min_children_per_line=2,
-                           max_children_per_line=12, activate_on_single_click=True)
+                           column_spacing=4, row_spacing=8, min_children_per_line=2,
+                           max_children_per_line=12, activate_on_single_click=True, css_classes=["books"])
         for b in books:
             tile = self._cached(b, self._make_tile)
             flow.append(tile)
@@ -483,7 +498,7 @@ class LibraryPage(Adw.NavigationPage):
                         key=lambda b: b.last_played, reverse=True)[:12]
         if not recent:
             return
-        hero = HeroCard(self.app, recent[0])
+        hero = HeroCard(self.app, recent[0], 96 if self.timer.compact else 132)
         self._widgets.setdefault(recent[0].id, []).append(hero)
         click = Gtk.GestureClick()
         click.connect("released", lambda *_: self.window.show_book(hero.book))
@@ -497,7 +512,7 @@ class LibraryPage(Adw.NavigationPage):
         section.append(hero)
         self.content.append(section)
         if len(recent) > 1:
-            row = Gtk.Box(spacing=12, valign=Gtk.Align.CENTER)
+            row = Gtk.Box(spacing=4, valign=Gtk.Align.CENTER)
             for b in recent[1:]:
                 card = SmallCard(b, self.window.show_book)
                 row.append(card)

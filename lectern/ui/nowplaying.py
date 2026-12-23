@@ -82,9 +82,17 @@ class BlurredBackground(Gtk.Widget):
         snapshot.pop()
 
 
+def _list_popover(width):
+    """A popover with a scrolling list. The width is set on the list's frame and that frame stays: with
+    hscrollbar_policy NEVER min_content_width is ignored, and the list used to open a few letters wide."""
+    scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True,
+                                  max_content_height=420, width_request=width)
+    return Gtk.Popover(child=scroller), scroller
+
+
 class NowPlayingView(Adw.BreakpointBin):
     def __init__(self, app, window):
-        super().__init__(width_request=320, height_request=480)
+        super().__init__(width_request=320, height_request=300)
         self.app = app
         self.window = window
         self._scrubbing = False
@@ -107,15 +115,19 @@ class NowPlayingView(Adw.BreakpointBin):
         if app.screen.available:
             header.pack_end(Gtk.Button(icon_name="lectern-screen-off-symbolic", action_name="app.screen-off",
                                        tooltip_text="Turn Off Screen and Keyboard Light (Ctrl+B)"))
-        header.pack_end(TimerIndicator(app))
+        self.timer = TimerIndicator(app)
+        header.pack_end(self.timer)
         header.pack_end(CastButton(app))
         toolbar.add_top_bar(header)
 
-        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0, valign=Gtk.Align.CENTER,
-                       margin_start=24, margin_end=24, margin_bottom=24)
-        self.cover = CoverImage(300, css="large", load_size=460)
-        self.cover.set_margin_bottom(28)
-        body.append(self.cover)
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=28, valign=Gtk.Align.CENTER,
+                        margin_start=24, margin_end=24, margin_bottom=24)
+        # the cover gives up its room first, so the controls stay in view (low windows, large text)
+        self.cover = CoverImage(300, css="large", load_size=460, min_size=96)
+        outer.append(self.cover)
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER, hexpand=True)
+        outer.append(body)
+        self.outer = outer
         self.title = Gtk.Label(wrap=True, justify=Gtk.Justification.CENTER, css_classes=["np-title"], lines=2,
                                ellipsize=3)
         self.author = Gtk.Label(wrap=True, justify=Gtk.Justification.CENTER, css_classes=["np-author"])
@@ -156,7 +168,7 @@ class NowPlayingView(Adw.BreakpointBin):
             controls.append(b)
         body.append(controls)
         # fine skip: a smaller pair under the big buttons, so a big and a small hop are both one click away
-        fine = Gtk.Box(spacing=114, halign=Gtk.Align.CENTER, margin_top=2)   # lines up under the big ones
+        fine = Gtk.Box(spacing=110, halign=Gtk.Align.CENTER, margin_top=2)   # lines up under the big ones
         self.fine_back = SkipButton(app, forward=False, css_classes=["np-fine"], fine=True)
         self.fine_fwd = SkipButton(app, forward=True, css_classes=["np-fine"], fine=True)
         fine.append(self.fine_back)
@@ -169,7 +181,7 @@ class NowPlayingView(Adw.BreakpointBin):
         extras.append(self.audio_button)
         self.chapters_button = Gtk.MenuButton(icon_name="view-list-symbolic", tooltip_text="Chapters",
                                               valign=Gtk.Align.CENTER)
-        self.chapters_pop = Gtk.Popover()
+        self.chapters_pop, self.chapters_scroller = _list_popover(320)
         self.chapters_pop.connect("show", lambda *_: self._fill_chapters())
         self.chapters_button.set_popover(self.chapters_pop)
         extras.append(self.chapters_button)
@@ -177,13 +189,13 @@ class NowPlayingView(Adw.BreakpointBin):
                                  tooltip_text="Add Bookmark (Ctrl+D)", valign=Gtk.Align.CENTER))
         self.bookmarks_button = Gtk.MenuButton(icon_name="lectern-bookmarks-symbolic", tooltip_text="Bookmarks",
                                                valign=Gtk.Align.CENTER)
-        self.bookmarks_pop = Gtk.Popover()
+        self.bookmarks_pop, self.bookmarks_scroller = _list_popover(340)
         self.bookmarks_pop.connect("show", lambda *_: self._fill_bookmarks())
         self.bookmarks_button.set_popover(self.bookmarks_pop)
         extras.append(self.bookmarks_button)
         body.append(extras)
 
-        clamp = Adw.Clamp(maximum_size=520, child=body)
+        clamp = Adw.Clamp(maximum_size=520, child=outer)
         self.clamp = clamp
         scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, child=clamp,
                                       propagate_natural_height=True)
@@ -192,12 +204,13 @@ class NowPlayingView(Adw.BreakpointBin):
         self.set_child(overlay)
 
         # cover size follows the window: small windows shrink it, maximised/fullscreen ones grow it
-        for size, cond in ((220, "max-height: 640px"), (170, "max-height: 540px"), (240, "max-width: 400px"),
-                           (380, "min-height: 820px and min-width: 800px"),
-                           (460, "min-height: 980px and min-width: 1000px")):
+        for size, layout, cond in ((300, "narrow", "max-width: 450px"), (240, "narrow", "max-width: 400px"),
+                                   (240, "low", "max-height: 580px and min-width: 600px"),
+                                   (380, "", "min-height: 820px and min-width: 800px"),
+                                   (460, "", "min-height: 980px and min-width: 1000px")):
             bp = Adw.Breakpoint.new(Adw.BreakpointCondition.parse(cond))
-            bp.connect("apply", lambda _b, s=size: self._set_cover_size(s))
-            bp.connect("unapply", lambda _b: self._set_cover_size(300))
+            bp.connect("apply", lambda _b, s=size, w=layout: self._set_layout(s, w))
+            bp.connect("unapply", lambda _b: self._set_layout(300))
             self.add_breakpoint(bp)
 
         p.connect("book-changed", lambda *_: self._sync_book())
@@ -211,9 +224,15 @@ class NowPlayingView(Adw.BreakpointBin):
         self._sync_book()
         self._sync_casting()
 
-    def _set_cover_size(self, size):
+    def _set_layout(self, size, layout=""):
+        """layout "low": no room for a cover on top, so it goes beside the controls (as on the book page)."""
+        low = layout == "low"
         self.cover.set_size(size)
-        self.clamp.set_maximum_size(max(520, size + 160))
+        self.cover.set_valign(Gtk.Align.CENTER if low else Gtk.Align.START)
+        self.outer.set_orientation(Gtk.Orientation.HORIZONTAL if low else Gtk.Orientation.VERTICAL)
+        self.outer.set_margin_bottom(12 if low else 24)
+        self.clamp.set_maximum_size(760 if low else max(520, size + 160))
+        self.timer.set_compact(layout == "narrow")
 
     def update_skip_labels(self):
         for b in (self.back, self.fwd, self.fine_back, self.fine_fwd, self.window.mini.back, self.window.mini.fwd):
@@ -315,9 +334,7 @@ class NowPlayingView(Adw.BreakpointBin):
         if not book:
             return
         lb = BookmarkList(self.app, book, on_jump=self.bookmarks_pop.popdown, compact=True)
-        self.bookmarks_pop.set_child(Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
-                                                        propagate_natural_height=True, max_content_height=420,
-                                                        min_content_width=340, child=lb))
+        self.bookmarks_scroller.set_child(lb)
 
     def _fill_chapters(self):
         p = self.app.player
@@ -340,9 +357,7 @@ class NowPlayingView(Adw.BreakpointBin):
             self.app.jump_to(row.chapter.start, row.chapter.title)
             self.chapters_pop.popdown()
         lb.connect("row-activated", activated)
-        scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True,
-                                      max_content_height=420, min_content_width=320, child=lb)
-        self.chapters_pop.set_child(scroller)
+        self.chapters_scroller.set_child(lb)
         sel = lb.get_selected_row()
         if sel:
             GLib.idle_add(lambda: (sel.grab_focus(), False)[1])

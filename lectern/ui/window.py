@@ -31,7 +31,7 @@ class MainWindow(Adw.ApplicationWindow):
         w, h = app.setting("window_size") or (1100, 760)
         super().__init__(application=app, title=APP_NAME, default_width=w, default_height=h)
         self.app = app
-        self.set_size_request(360, 520)
+        self.set_size_request(360, 340)       # tiling desktops make windows this low
         # On tiling compositors (Hyprland, Sway…) the compositor decides the layout. Restoring
         # "maximized" there makes the window cover the whole workspace above other apps.
         if app.setting("window_maximized") and not tiling_compositor():
@@ -62,6 +62,8 @@ class MainWindow(Adw.ApplicationWindow):
 
         narrow = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 500sp"))
         narrow.add_setter(self.library.view_toggle, "visible", False)
+        narrow.connect("apply", lambda *_: self.library.set_compact(True))
+        narrow.connect("unapply", lambda *_: self.library.set_compact(False))
         self.add_breakpoint(narrow)
 
         self._setup_actions()

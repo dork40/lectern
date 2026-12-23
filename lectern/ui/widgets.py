@@ -11,7 +11,7 @@ class SkipButton(Gtk.Button):
     """Circular-arrow button with the (configurable) skip length drawn inside. fine=True is the smaller pair."""
 
     def __init__(self, app, forward, css_classes=(), fine=False):
-        super().__init__(css_classes=["circular", "flat", *css_classes], valign=Gtk.Align.CENTER)
+        super().__init__(css_classes=["circular", "flat", "skip", *css_classes], valign=Gtk.Align.CENTER)
         self.app = app
         self.forward = forward
         self.fine = fine
@@ -33,6 +33,10 @@ class SkipButton(Gtk.Button):
     def refresh(self):
         n = int(self.seconds)
         self.number.set_label(f"{n // 60}m" if n >= 60 and n % 60 == 0 else str(n))
+        if len(self.number.get_label()) > 2:
+            self.number.add_css_class("long")
+        else:
+            self.number.remove_css_class("long")
         verb = "Forward" if self.forward else "Back"
         amount = f"{n // 60} Minute{'s' if n >= 120 else ''}" if n >= 60 and n % 60 == 0 else f"{n} Seconds"
         key = ("Shift+" if self.fine else "") + ("→" if self.forward else "←")
@@ -55,6 +59,7 @@ class TimerIndicator(Gtk.Stack):
         self.add_named(idle, "idle")
 
         running = Gtk.Box(css_classes=["timer-pill"], spacing=2)
+        self.compact = False
         self.label = Gtk.Label(css_classes=["numeric", "timer-label"])
         open_btn = Gtk.Button(action_name="app.sleep-timer", tooltip_text="Change Sleep Timer",
                               css_classes=["flat", "timer-open"])
@@ -63,14 +68,23 @@ class TimerIndicator(Gtk.Stack):
         content.append(self.label)
         open_btn.set_child(content)
         running.append(open_btn)
-        running.append(Gtk.Button(label="+5", action_name="app.sleep-extend",
-                                  tooltip_text="Add 5 Minutes", css_classes=["flat", "timer-extend"]))
-        running.append(Gtk.Button(icon_name="window-close-symbolic", action_name="app.sleep-cancel",
-                                  tooltip_text="Cancel Sleep Timer", css_classes=["flat", "circular"]))
+        self.extend = Gtk.Button(label="+5", action_name="app.sleep-extend",
+                                 tooltip_text="Add 5 Minutes", css_classes=["flat", "timer-extend"])
+        self.cancel = Gtk.Button(icon_name="window-close-symbolic", action_name="app.sleep-cancel",
+                                 tooltip_text="Cancel Sleep Timer", css_classes=["flat", "circular"])
+        running.append(self.extend)
+        running.append(self.cancel)
         self.add_named(running, "running")
 
         app.sleep.connect("changed", lambda *_: self._sync())
         app.sleep.connect("tick", lambda _t, remaining: self._show(remaining))
+        self._sync()
+
+    def set_compact(self, compact):
+        """Phone-width windows: only the countdown. A click on it opens the dialog to change or cancel."""
+        self.compact = compact
+        self.extend.set_visible(not compact)
+        self.cancel.set_visible(not compact)
         self._sync()
 
     def _sync(self):
@@ -81,7 +95,7 @@ class TimerIndicator(Gtk.Stack):
 
     def _show(self, remaining):
         text = format_time(remaining)
-        if self.app.sleep.mode == "chapter":
+        if self.app.sleep.mode == "chapter" and not self.compact:
             text = f"Chapter end · {text}"
         self.label.set_label(text)
 

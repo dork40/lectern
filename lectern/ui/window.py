@@ -31,7 +31,7 @@ class MainWindow(Adw.ApplicationWindow):
         w, h = app.setting("window_size") or (1100, 760)
         super().__init__(application=app, title=APP_NAME, default_width=w, default_height=h)
         self.app = app
-        self.set_size_request(360, 520)
+        self.set_size_request(360, 340)       # tiling desktops make windows this short
         # On tiling compositors (Hyprland, Sway…) the compositor decides the layout. Restoring
         # "maximized" there makes the window cover the whole workspace above other apps.
         if app.setting("window_maximized") and not tiling_compositor():
@@ -45,13 +45,13 @@ class MainWindow(Adw.ApplicationWindow):
         # Library (with the mini player as a bottom bar) and a full-window now-playing view
         # that slides up over it. (Adw.BottomSheet always leaves a strip of the page behind
         # visible at the top, which looked broken in fullscreen.)
-        self.main = Adw.ToolbarView(content=self.nav, bottom_bar_style=Adw.ToolbarStyle.RAISED_BORDER)
+        self.main = Adw.ToolbarView(content=self.nav, bottom_bar_style=Adw.ToolbarStyle.FLAT)
         self.main.add_bottom_bar(self.mini)
         open_click = Gtk.GestureClick()
         open_click.connect("released", self._on_mini_clicked)
         self.mini.add_controller(open_click)
         self.mini.set_cursor(Gdk.Cursor.new_from_name("pointer"))
-        self.stack = Gtk.Stack(transition_duration=320)
+        self.stack = Gtk.Stack(transition_duration=260)
         self.stack.add_named(self.main, "library")
         self.stack.add_named(self.now_playing, "now")
         self.toasts = Adw.ToastOverlay(child=self.stack)
@@ -62,6 +62,8 @@ class MainWindow(Adw.ApplicationWindow):
 
         narrow = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 500sp"))
         narrow.add_setter(self.library.view_toggle, "visible", False)
+        narrow.connect("apply", lambda *_: self.mini.set_wide(False))
+        narrow.connect("unapply", lambda *_: self.mini.set_wide(True))
         self.add_breakpoint(narrow)
 
         self._setup_actions()

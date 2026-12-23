@@ -1,6 +1,6 @@
 # Maintainer: dork40 <213346863+dork40@users.noreply.github.com>
 pkgname=lectern
-pkgver=0.8.1
+pkgver=0.10.0
 pkgrel=1
 pkgdesc="Audiobook player with sleep timer, automatic cover art and volume boost (GTK4/libadwaita)"
 arch=('any')

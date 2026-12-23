@@ -44,23 +44,33 @@
   </keywords>
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/dork40/lectern/v0.8.1/docs/screenshots/library.png</image>
+      <image>https://raw.githubusercontent.com/dork40/lectern/v0.10.0/docs/screenshots/library.png</image>
       <caption>Your library, with covers found automatically</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/dork40/lectern/v0.8.1/docs/screenshots/now-playing.png</image>
+      <image>https://raw.githubusercontent.com/dork40/lectern/v0.10.0/docs/screenshots/now-playing.png</image>
       <caption>Now playing</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/dork40/lectern/v0.8.1/docs/screenshots/book.png</image>
+      <image>https://raw.githubusercontent.com/dork40/lectern/v0.10.0/docs/screenshots/book.png</image>
       <caption>A book's chapters and bookmarks</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/dork40/lectern/v0.8.1/docs/screenshots/sleep-timer.png</image>
+      <image>https://raw.githubusercontent.com/dork40/lectern/v0.10.0/docs/screenshots/sleep-timer.png</image>
       <caption>Sleep timer</caption>
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.10.0" date="2026-12-22">
+      <description>
+        <ul>
+          <li>Tidier look: covers line up in even columns, larger skip buttons, clearer progress bars</li>
+          <li>Tone controls, themes, chapter files and a jump catcher</li>
+          <li>Chapters and bookmarks open at full width, and the play button stays in view in small windows</li>
+          <li>Starts faster and uses less processor time while playing</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.8.1" date="2026-11-24">
       <description>
         <ul>

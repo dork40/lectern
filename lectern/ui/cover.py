@@ -6,11 +6,10 @@ import math
 import os
 from concurrent.futures import ThreadPoolExecutor
 
-import cairo
-
 from gi.repository import GdkPixbuf, Gdk, GLib, Graphene, Gsk, Gtk, Pango, PangoCairo
 
 from ..const import THUMB_CACHE
+from . import art
 
 log = logging.getLogger(__name__)
 _scale = None
@@ -56,6 +55,19 @@ def _pixbuf_to_texture(pb):
     fmt = Gdk.MemoryFormat.R8G8B8A8 if pb.get_has_alpha() else Gdk.MemoryFormat.R8G8B8
     return Gdk.MemoryTexture.new(pb.get_width(), pb.get_height(), fmt,
                                  pb.read_pixel_bytes(), pb.get_rowstride())
+
+
+LIGHT = "light"          # instead of a size: the cover blurred beyond recognition, for backgrounds
+
+
+def soft_light(pb):
+    """The cover as a patch of light: shrunk to a few pixels and grown in steps, which blurs like a big Gaussian.
+
+    Done once per cover on a worker thread, so a blurred background costs no more than any picture.
+    """
+    for size in (7, 18, 44, 110):
+        pb = pb.scale_simple(size, size, GdkPixbuf.InterpType.BILINEAR)
+    return pb
 
 
 def dominant_color(pb):
@@ -126,8 +138,8 @@ class TextureCache:
     def _work(self, path, size):
         texture = color = None
         try:
-            pb = _thumbnail(path, size)
-            texture = _pixbuf_to_texture(pb)
+            pb = _thumbnail(path, 96 if size == LIGHT else size)
+            texture = _pixbuf_to_texture(soft_light(pb) if size == LIGHT else pb)
             if path not in self._colors:
                 color = dominant_color(pb)
         except (GLib.Error, ZeroDivisionError) as e:
@@ -147,90 +159,105 @@ class TextureCache:
 TEXTURES = TextureCache()
 
 
-def placeholder_colors(title, author):
-    h = int(hashlib.md5(f"{title}|{author}".encode()).hexdigest()[:8], 16)
-    hue = (h % 360) / 360
-    c1 = colorsys.hls_to_rgb(hue, 0.42, 0.55)
-    c2 = colorsys.hls_to_rgb((hue + 0.09 + (h >> 12) % 40 / 400) % 1, 0.28, 0.6)
-    return c1, c2
+def book_color(path, title="", author=""):
+    """The colour a book lends to what is around it; None until its cover has been read."""
+    if path:
+        return TEXTURES.color(path)
+    return art.scene_for(title or "Untitled", author)[1].top
+
+
+def tint(rgb, dark):
+    """Derive a background tint from the cover colour that keeps text readable."""
+    h, l, s = colorsys.rgb_to_hls(*rgb)
+    if dark:
+        l, s = min(l, 0.22), min(s, 0.55)
+    else:
+        l, s = max(l, 0.82), min(s, 0.45)
+    return colorsys.hls_to_rgb(h, l, s)
+
+
+def rgba(rgb, alpha=1.0):
+    c = Gdk.RGBA()
+    c.red, c.green, c.blue, c.alpha = *rgb, alpha
+    return c
+
+
+def color_stop(offset, color):
+    stop = Gsk.ColorStop()
+    stop.offset, stop.color = offset, color
+    return stop
+
+
+def _title_font(px):
+    font = Pango.FontDescription.from_string("Sans Bold")
+    font.set_absolute_size(px * Pango.SCALE)
+    return font
 
 
 def draw_placeholder(cr, width, height, title, author):
-    c1, c2 = placeholder_colors(title, author)
-    grad = cairo.LinearGradient(0, 0, width, height)
-    grad.add_color_stop_rgb(0, *c1)
-    grad.add_color_stop_rgb(1, *c2)
-    cr.set_source(grad)
-    cr.paint()
-
-    # soft decorative circle
-    cr.set_source_rgba(1, 1, 1, 0.07)
-    cr.arc(width * 0.85, height * 0.15, width * 0.45, 0, 2 * math.pi)
-    cr.fill()
-
-    if width < 90:
-        # Too small for a title: show initials instead.
-        words = [w for w in (title or "?").split() if w[:1].isalnum()]
-        initials = "".join(w[0] for w in words[:2]).upper() or "?"
-        layout = PangoCairo.create_layout(cr)
-        font = Pango.FontDescription.from_string("Sans Bold")
-        font.set_absolute_size(width * 0.38 * Pango.SCALE)
-        layout.set_font_description(font)
-        layout.set_text(initials, -1)
-        _, ext = layout.get_pixel_extents()
-        cr.move_to((width - ext.width) / 2 - ext.x, (height - ext.height) / 2 - ext.y)
-        cr.set_source_rgba(1, 1, 1, 0.95)
-        PangoCairo.show_layout(cr, layout)
+    """A small drawn scene, picked from the title, with the title set in its sky."""
+    title = title or "Untitled"
+    if width < 90:       # too small for words: only the picture, moved up into view
+        cr.save()
+        cr.translate(-width * 0.25, -height * 0.5)
+        art.draw_scene(cr, width * 1.5, height * 1.5, title, author)
+        cr.restore()
         return
-
-    pad = width * 0.1
+    ink = art.draw_scene(cr, width, height, title, author)
+    pad = width * 0.09
+    room = height * 0.34                    # the scenes leave this much sky
     layout = PangoCairo.create_layout(cr)
     layout.set_width(int((width - 2 * pad) * Pango.SCALE))
-    layout.set_wrap(Pango.WrapMode.WORD_CHAR)
-    layout.set_ellipsize(Pango.EllipsizeMode.END)
-    layout.set_height(-4)  # at most four lines
-    font = Pango.FontDescription.from_string("Sans Bold")
-    font.set_absolute_size(max(8, width * 0.105) * Pango.SCALE)
-    layout.set_font_description(font)
-    layout.set_text(title or "Untitled", -1)
-    cr.move_to(pad, pad * 1.2)
-    cr.set_source_rgba(1, 1, 1, 0.96)
+    layout.set_wrap(Pango.WrapMode.WORD)
+    layout.set_text(title, -1)
+    for share in (0.125, 0.105, 0.09, 0.08):        # the largest size that fits
+        layout.set_font_description(_title_font(max(8, width * share)))
+        _, ext = layout.get_pixel_extents()
+        if ext.height <= room and ext.width <= width - 2 * pad:
+            break
+    else:
+        layout.set_wrap(Pango.WrapMode.WORD_CHAR)
+        layout.set_ellipsize(Pango.EllipsizeMode.END)
+        layout.set_height(int(room * Pango.SCALE))
+    cr.move_to(pad, pad * 0.85)
+    cr.set_source_rgba(*ink.text, 0.97)
     PangoCairo.show_layout(cr, layout)
-
-    if author:
-        small = PangoCairo.create_layout(cr)
-        small.set_width(int((width - 2 * pad) * Pango.SCALE))
-        small.set_ellipsize(Pango.EllipsizeMode.END)
-        f2 = Pango.FontDescription.from_string("Sans")
-        f2.set_absolute_size(max(7, width * 0.07) * Pango.SCALE)
-        small.set_font_description(f2)
-        small.set_text(author, -1)
-        _, l2 = small.get_pixel_extents()
-        cr.move_to(pad, height - pad - l2.height)
-        cr.set_source_rgba(1, 1, 1, 0.78)
-        PangoCairo.show_layout(cr, small)
 
 
 class CoverImage(Gtk.Widget):
-    """Fixed-size square cover with rounded corners; gradient placeholder until art loads."""
+    """Square cover with rounded corners; a drawn scene when there is no art.
+
+    fluid=True fills the width it is given and stays square; ``size`` is then its natural width.
+    """
 
     RADII = {"small": 6, "hero": 12, "large": 18}
 
-    def __init__(self, size=160, css="", load_size=None):
-        super().__init__(halign=Gtk.Align.CENTER, valign=Gtk.Align.START,
+    def __init__(self, size=160, css="", load_size=None, fluid=False):
+        super().__init__(halign=Gtk.Align.FILL if fluid else Gtk.Align.CENTER, valign=Gtk.Align.START,
                          css_classes=["cover"] + ([css] if css else []))
         self.size = size
+        self.fluid = fluid
         self.load_size = (load_size or size) * display_scale()
         self.radius = self.RADII.get(css, 10)
         self._title = self._author = ""
         self._path = None
+        self._missing = False
         self._texture = None
 
     def set_size(self, size):
-        self.size = size
-        self.queue_resize()
+        if size != self.size:
+            self.size = size
+            self.queue_resize()
 
-    def do_measure(self, _orientation, _for_size):
+    def do_get_request_mode(self):
+        return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH if self.fluid else Gtk.SizeRequestMode.CONSTANT_SIZE
+
+    def do_measure(self, orientation, for_size):
+        if self.fluid:
+            if orientation == Gtk.Orientation.HORIZONTAL:
+                return min(110, self.size), self.size, -1, -1
+            if for_size > 0:
+                return for_size, for_size, -1, -1
         return self.size, self.size, -1, -1
 
     def set_book(self, book):
@@ -239,6 +266,7 @@ class CoverImage(Gtk.Widget):
     def set_cover(self, path, title="", author=""):
         self._title, self._author = title, author
         self._path = path
+        self._missing = False
         self._texture = TEXTURES.lookup(path, self.load_size) if path else None
         if path and self._texture is None:
             TEXTURES.load(path, self.load_size, lambda tex, p=path: self._loaded(p, tex))
@@ -252,6 +280,7 @@ class CoverImage(Gtk.Widget):
     def _loaded(self, path, texture):
         if path == self._path:
             self._texture = texture
+            self._missing = texture is None
             self.queue_draw()
 
     def do_snapshot(self, snapshot):
@@ -269,6 +298,11 @@ class CoverImage(Gtk.Widget):
             dw, dh = tw * scale, th * scale
             bounds = Graphene.Rect().init((w - dw) / 2, (h - dh) / 2, dw, dh)
             snapshot.append_scaled_texture(tex, Gsk.ScalingFilter.TRILINEAR, bounds)
+        elif self._path and not self._missing:       # art is on its way: a flat colour, not a whole scene
+            sky = art.scene_for(self._title or "Untitled", self._author)[1].sky
+            wait = Gdk.RGBA()
+            wait.red, wait.green, wait.blue, wait.alpha = *sky, 1.0
+            snapshot.append_color(wait, rect)
         else:
             cr = snapshot.append_cairo(rect)
             draw_placeholder(cr, w, h, self._title, self._author)

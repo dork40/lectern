@@ -11,7 +11,7 @@ class SkipButton(Gtk.Button):
     """Circular-arrow button with the (configurable) skip length drawn inside. fine=True is the smaller pair."""
 
     def __init__(self, app, forward, css_classes=(), fine=False):
-        super().__init__(css_classes=["circular", "flat", *css_classes], valign=Gtk.Align.CENTER)
+        super().__init__(css_classes=["circular", "flat", "skip", *css_classes], valign=Gtk.Align.CENTER)
         self.app = app
         self.forward = forward
         self.fine = fine
@@ -39,6 +39,20 @@ class SkipButton(Gtk.Button):
         self.set_tooltip_text(f"{verb} {amount} ({key})")
 
 
+class ToolFace(Gtk.Box):
+    """What the tool buttons under the transport show: an icon (or a value) above its name."""
+
+    def __init__(self, caption, icon=None, value=None):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=3, halign=Gtk.Align.CENTER,
+                         valign=Gtk.Align.CENTER)
+        if icon:
+            self.top = Gtk.Image(icon_name=icon, height_request=20)
+        else:
+            self.top = Gtk.Label(label=value or "", css_classes=["tool-value", "numeric"], height_request=20)
+        self.append(self.top)
+        self.append(Gtk.Label(label=caption, css_classes=["tool-caption"]))
+
+
 def fmt_rate(rate):
     return f"{rate:.2f}".rstrip("0").rstrip(".") + "×" if rate % 1 else f"{rate:.1f}×"
 
@@ -54,6 +68,8 @@ class TimerIndicator(Gtk.Stack):
                           tooltip_text="Sleep Timer (Ctrl+T)")
         self.add_named(idle, "idle")
 
+        self.extend = Gtk.Button(label="+5", action_name="app.sleep-extend",
+                                 tooltip_text="Add 5 Minutes", css_classes=["flat", "timer-extend"])
         running = Gtk.Box(css_classes=["timer-pill"], spacing=2)
         self.label = Gtk.Label(css_classes=["numeric", "timer-label"])
         open_btn = Gtk.Button(action_name="app.sleep-timer", tooltip_text="Change Sleep Timer",
@@ -63,10 +79,10 @@ class TimerIndicator(Gtk.Stack):
         content.append(self.label)
         open_btn.set_child(content)
         running.append(open_btn)
-        running.append(Gtk.Button(label="+5", action_name="app.sleep-extend",
-                                  tooltip_text="Add 5 Minutes", css_classes=["flat", "timer-extend"]))
-        running.append(Gtk.Button(icon_name="window-close-symbolic", action_name="app.sleep-cancel",
-                                  tooltip_text="Cancel Sleep Timer", css_classes=["flat", "circular"]))
+        running.append(self.extend)
+        self.cancel = Gtk.Button(icon_name="window-close-symbolic", action_name="app.sleep-cancel",
+                                 tooltip_text="Cancel Sleep Timer", css_classes=["flat", "circular"])
+        running.append(self.cancel)
         self.add_named(running, "running")
 
         app.sleep.connect("changed", lambda *_: self._sync())
@@ -82,15 +98,26 @@ class TimerIndicator(Gtk.Stack):
     def _show(self, remaining):
         text = format_time(remaining)
         if self.app.sleep.mode == "chapter":
-            text = f"Chapter end · {text}"
+            text = f"Chapter end · {text}" if self.extend.get_visible() else text
         self.label.set_label(text)
 
 
 class SpeedButton(Gtk.MenuButton):
     def __init__(self, app):
-        super().__init__(tooltip_text="Playback Speed", valign=Gtk.Align.CENTER, css_classes=["flat", "numeric"])
+        super().__init__(tooltip_text="Playback Speed", valign=Gtk.Align.CENTER, css_classes=["flat", "tool"])
         self.app = app
+        self.face = ToolFace("Speed", value="1.0×")
+        self.set_child(self.face)
+        self._syncing = False
+        self.scale = None
         pop = Gtk.Popover()
+        pop.connect("show", lambda *_: self.scale is None and self._build(pop))      # built when first opened
+        self.set_popover(pop)
+        app.player.connect("rate-changed", lambda *_: self._sync())
+        self._sync()
+
+    def _build(self, pop):
+        app = self.app
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=12, margin_bottom=12,
                       margin_start=12, margin_end=12, width_request=280)
         self.value_label = Gtk.Label(css_classes=["title-2", "numeric"])
@@ -116,17 +143,16 @@ class SpeedButton(Gtk.MenuButton):
             group.append(skip)
             box.append(group)
         pop.set_child(box)
-        self.set_popover(pop)
-        self._syncing = False
-        app.player.connect("rate-changed", lambda *_: self._sync())
         self._sync()
 
     def _sync(self):
         rate = self.app.player.rate
+        self.face.top.set_label(fmt_rate(rate))
+        if self.scale is None:
+            return
         self._syncing = True
         self.scale.set_value(rate)
         self._syncing = False
-        self.set_label(fmt_rate(rate))
         self.value_label.set_label(fmt_rate(rate))
 
     def _on_scale(self, scale):
@@ -138,11 +164,19 @@ class AudioButton(Gtk.MenuButton):
     """Volume boost, voice clarity, night mode; global or per book."""
 
     def __init__(self, app):
-        super().__init__(icon_name="audio-volume-high-symbolic", tooltip_text="Audio Boost & Effects",
-                         valign=Gtk.Align.CENTER)
+        super().__init__(tooltip_text="Audio Boost & Effects", valign=Gtk.Align.CENTER,
+                         css_classes=["flat", "tool"])
+        self.set_child(ToolFace("Sound", icon="audio-volume-high-symbolic"))
         self.app = app
+        self._syncing = False
+        self.boost = None
         pop = Gtk.Popover()
-        pop.connect("show", lambda *_: self._sync())
+        pop.connect("show", lambda *_: self._build(pop) if self.boost is None else self._sync())      # built when first opened
+        self.set_popover(pop)
+        app.player.connect("book-changed", lambda *_: self._sync())
+        self._sync()
+
+    def _build(self, pop):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=12, margin_bottom=12,
                       margin_start=12, margin_end=12, width_request=320)
         head = Gtk.Box(spacing=6)
@@ -191,9 +225,6 @@ class AudioButton(Gtk.MenuButton):
         scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True,
                                     max_content_height=620, child=box)
         pop.set_child(scroll)
-        self.set_popover(pop)
-        self._syncing = False
-        app.player.connect("book-changed", lambda *_: self._sync())
         self._sync()
 
     def _tone_slider(self, box, title, detail, lo, hi, step, fmt, compact=False):
@@ -245,6 +276,9 @@ class AudioButton(Gtk.MenuButton):
 
     def _sync(self):
         settings, per_book = self.app.effects_for(self.app.player.book)
+        self._update_label(settings)
+        if self.boost is None:
+            return
         self._syncing = True
         self.boost.set_value(settings.boost * 100)
         self.clarity.set_active(settings.voice_clarity)
@@ -262,10 +296,10 @@ class AudioButton(Gtk.MenuButton):
         self.per_book.set_active(per_book)
         self.per_book.set_sensitive(self.app.player.book is not None)
         self._syncing = False
-        self._update_label(settings)
 
     def _update_label(self, settings):
-        self.boost_label.set_label(f"{round(settings.boost * 100)}%")
+        if self.boost is not None:
+            self.boost_label.set_label(f"{round(settings.boost * 100)}%")
         if settings.active:
             self.add_css_class("accent")
         else:

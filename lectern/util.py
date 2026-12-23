@@ -32,6 +32,12 @@ def format_duration(seconds):
     return f"{seconds} s"
 
 
+def format_clock(when):
+    """A time of day, '11:42 PM'; '23:42' only where the locale has no AM/PM."""
+    half = when.strftime("%p")
+    return f"{when.hour % 12 or 12}:{when.minute:02d} {half}" if half else f"{when.hour}:{when.minute:02d}"
+
+
 def idle(func, *args):
     """Schedule func(*args) once on the main loop, whatever it returns."""
     def cb():

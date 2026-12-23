@@ -29,7 +29,7 @@ class BookmarkList(Gtk.ListBox):
 
     def __init__(self, app, book, on_jump=None, compact=False):
         super().__init__(selection_mode=Gtk.SelectionMode.NONE,
-                         css_classes=["navigation-sidebar"] if compact else ["boxed-list"])
+                         css_classes=["contents-list", "marks"] if compact else ["boxed-list"])
         self.app = app
         self.book = book
         self.on_jump = on_jump
@@ -59,7 +59,8 @@ class BookmarkList(Gtk.ListBox):
             row.add_suffix(delete)
             self.append(row)
         if not marks:
-            self.append(Adw.ActionRow(title="No bookmarks yet", subtitle="Press Ctrl+D while listening",
+            self.append(Adw.ActionRow(title="No bookmarks yet",
+                                      subtitle="Press Ctrl+D while listening to mark a spot",
                                       activatable=False, sensitive=False))
         return bool(marks)
 

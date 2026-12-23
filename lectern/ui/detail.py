@@ -1,11 +1,11 @@
 """Book detail page: cover, metadata, progress and a clickable chapter list."""
-from gi.repository import Adw, Gio, GLib, Gtk
+from gi.repository import Adw, Gio, Gtk
 
-from ..util import format_duration, format_time
-from .bookmarks import BookmarkList
+from ..util import format_duration
+from .contents import ContentsPanel
 from .cover import CoverImage
 from .library import time_left_text
-from .nowplaying import on_screen
+from .nowplaying import CoverLight, on_screen
 from .widgets import TimerIndicator
 
 
@@ -15,8 +15,6 @@ class BookDetailPage(Adw.NavigationPage):
         self.app = app
         self.window = window
         self.book = book
-        self._chapter_rows = []
-
         toolbar = Adw.ToolbarView()
         header = Adw.HeaderBar()
         header.set_title_widget(Gtk.Label(label="", css_classes=["title"]))
@@ -36,63 +34,62 @@ class BookDetailPage(Adw.NavigationPage):
         header.pack_end(TimerIndicator(app))
         toolbar.add_top_bar(header)
 
-        bp_bin = Adw.BreakpointBin(width_request=320, height_request=300)
+        bp_bin = Adw.BreakpointBin(width_request=320, height_request=250)
         scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)
-        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=30, margin_top=18, margin_bottom=36,
-                        margin_start=18, margin_end=18)
-        clamp = Adw.Clamp(maximum_size=860, child=outer)
-        scroller.set_child(clamp)
+        self.outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_top=8, margin_bottom=32,
+                             margin_start=24, margin_end=24)
+        self.clamp = Adw.Clamp(maximum_size=900, child=self.outer)
+        scroller.set_child(self.clamp)
         bp_bin.set_child(scroller)
         toolbar.set_content(bp_bin)
-        self.set_child(toolbar)
+        light = Gtk.Overlay()
+        self.background = CoverLight(faint=True)
+        light.set_child(self.background)
+        light.add_overlay(toolbar)
+        self.set_child(light)
 
-        top = Gtk.Box(spacing=30)
+        self.top = Gtk.Box()
         self.cover = CoverImage(240, css="large", load_size=320)
-        top.append(self.cover)
+        self.background.source = self.cover
+        self.top.append(self.cover)
 
-        info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, valign=Gtk.Align.CENTER, hexpand=True)
-        self.series_label = Gtk.Label(xalign=0, css_classes=["caption-heading", "accent"], wrap=True)
+        info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3, valign=Gtk.Align.CENTER, hexpand=True)
+        self.series_label = Gtk.Label(css_classes=["book-series"])
         # selectable for copying, but not focusable, or it opens with the whole title highlighted
-        self.title_label = Gtk.Label(xalign=0, wrap=True, css_classes=["title-1"], selectable=True, focusable=False)
-        self.author_label = Gtk.Label(xalign=0, wrap=True, css_classes=["title-4"])
-        self.narrator_label = Gtk.Label(xalign=0, wrap=True, css_classes=["dim-label"])
-        self.meta_label = Gtk.Label(xalign=0, wrap=True, css_classes=["dim-label", "caption", "numeric"])
-        for w in (self.series_label, self.title_label, self.author_label, self.narrator_label, self.meta_label):
+        self.title_label = Gtk.Label(css_classes=["book-title"], selectable=True, focusable=False, hexpand=True)
+        self.author_label = Gtk.Label(css_classes=["book-author"])
+        self.narrator_label = Gtk.Label(css_classes=["quiet"], margin_top=4)
+        self.meta_label = Gtk.Label(css_classes=["quiet", "numeric"])
+        self.progress = Gtk.ProgressBar(css_classes=["thin"], margin_top=12, margin_bottom=3)
+        self.left_label = Gtk.Label(css_classes=["quiet", "numeric"])
+        self.labels = (self.series_label, self.title_label, self.author_label, self.narrator_label,
+                       self.meta_label, self.left_label)
+        for w in (*self.labels[:-1], self.progress, self.left_label):
             info.append(w)
-        self.progress = Gtk.ProgressBar(css_classes=["thin"], margin_top=12)
-        info.append(self.progress)
-        self.left_label = Gtk.Label(xalign=0, css_classes=["caption", "dim-label", "numeric"])
-        info.append(self.left_label)
-
-        buttons = Gtk.Box(spacing=12, margin_top=12)
-        self.play_button = Gtk.Button(css_classes=["pill", "suggested-action"])
+        for label in self.labels:
+            label.set_wrap(True)
+            label.set_max_width_chars(1)        # the column decides the width, not the text
+        self.play_face = Adw.ButtonContent(icon_name="media-playback-start-symbolic", label="Play")
+        self.play_button = Gtk.Button(child=self.play_face, css_classes=["suggested-action", "resume"], margin_top=14)
         self.play_button.connect("clicked", self._on_play)
-        buttons.append(self.play_button)
-        info.append(buttons)
-        top.append(info)
-        outer.append(top)
+        info.append(self.play_button)
+        self.top.append(info)
+        self.outer.append(self.top)
 
-        self.chapters = Adw.PreferencesGroup(title="Chapters")
-        self.chapter_list = Gtk.ListBox(css_classes=["boxed-list"], selection_mode=Gtk.SelectionMode.NONE)
-        self.chapter_list.connect("row-activated", self._on_chapter)
-        self.chapters.add(self.chapter_list)
-        outer.append(self.chapters)
+        self.contents = ContentsPanel(app, self._on_chapter, scrolls=False)
+        self.contents.set_hexpand(True)
+        self.outer.append(self.contents)
 
-        self.bookmarks_group = Adw.PreferencesGroup(title="Bookmarks")
-        self.bookmarks = BookmarkList(app, book)
-        self.bookmarks_group.add(self.bookmarks)
-        outer.append(self.bookmarks_group)
-
-        # Narrow windows: stack the cover above the details.
-        bp = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 620sp"))
-        bp.add_setter(top, "orientation", Gtk.Orientation.VERTICAL)
-        bp.add_setter(self.cover, "halign", Gtk.Align.CENTER)
-        bp.add_setter(buttons, "halign", Gtk.Align.CENTER)
-        for lbl in (self.series_label, self.title_label, self.author_label, self.narrator_label,
-                    self.meta_label, self.left_label):
-            bp.add_setter(lbl, "xalign", 0.5)
-            bp.add_setter(lbl, "justify", Gtk.Justification.CENTER)
-        bp_bin.add_breakpoint(bp)
+        self._arrange(240)
+        for condition, args in (
+                ("min-width: 621sp and max-height: 600sp", (190,)),                  # short: keep Play in view
+                ("max-width: 620sp", (220, True)),                                   # narrow: one centred column
+                ("min-width: 420sp and max-width: 620sp and max-height: 460sp", (130,)),     # short with large text
+                ("min-width: 1040sp and min-height: 601sp", (300, False, True))):    # wide: chapters beside the book
+            bp = Adw.Breakpoint.new(Adw.BreakpointCondition.parse(condition))
+            bp.connect("apply", lambda _b, a=args: self._arrange(*a))
+            bp.connect("unapply", lambda _b: self._arrange(240))
+            bp_bin.add_breakpoint(bp)
 
         self._handlers = [
             (app.player, app.player.connect("state-changed", lambda *_: self._sync_playing())),
@@ -105,6 +102,23 @@ class BookDetailPage(Adw.NavigationPage):
         self.connect("map", self._sync_progress)
         self._fill()
 
+    def _arrange(self, cover, centred=False, wide=False):
+        across, down = Gtk.Orientation.HORIZONTAL, Gtk.Orientation.VERTICAL
+        self.cover.set_size(cover)
+        self.cover.set_halign(Gtk.Align.START if wide else Gtk.Align.CENTER)
+        self.outer.set_orientation(across if wide else down)
+        self.outer.set_spacing(48 if wide else 26)
+        self.clamp.set_maximum_size(1240 if wide else 900)
+        self.top.set_orientation(down if centred or wide else across)
+        self.top.set_spacing(18 if centred or wide else 30)
+        self.top.set_size_request(cover if wide else -1, -1)
+        self.top.set_hexpand(not wide)
+        self.top.set_valign(Gtk.Align.START if wide else Gtk.Align.FILL)
+        self.play_button.set_halign(Gtk.Align.CENTER if centred else Gtk.Align.START)
+        for label in self.labels:
+            label.set_xalign(0.5 if centred else 0)
+            label.set_justify(Gtk.Justification.CENTER if centred else Gtk.Justification.LEFT)
+
     def _on_hidden(self, *_):
         # Pages are rebuilt each time they are opened; drop signal handlers once gone.
         if self.window.nav.find_page(self.get_tag()) is None:
@@ -114,7 +128,7 @@ class BookDetailPage(Adw.NavigationPage):
 
     def _on_bookmarks_changed(self, _app, book_id):
         if book_id == self.book.id:
-            self.bookmarks.refill()
+            self.contents.refill_bookmarks()
 
     def _on_book_updated(self, _app, book_id):
         if book_id == self.book.id:
@@ -127,6 +141,7 @@ class BookDetailPage(Adw.NavigationPage):
         b = self.book
         self.set_title(b.title)
         self.cover.set_book(b)
+        self.background.set_book(b)
         self.title_label.set_label(b.title)
         self.author_label.set_label(b.author or "Unknown author")
         self.narrator_label.set_label(f"Narrated by {b.narrator}" if b.narrator else "")
@@ -143,20 +158,7 @@ class BookDetailPage(Adw.NavigationPage):
             meta.append(f"{len(b.tracks)} files")
         self.meta_label.set_label(" · ".join(meta))
 
-        self._chapter_rows = []
-        self.chapter_list.remove_all()
-        for i, ch in enumerate(b.chapters):
-            row = Adw.ActionRow(title=GLib.markup_escape_text(ch.title), activatable=True)
-            row.chapter = ch
-            row.num = Gtk.Label(label=str(i + 1), css_classes=["dim-label", "numeric"], width_chars=3)
-            row.add_prefix(row.num)
-            row.indicator = Gtk.Image(icon_name="media-playback-start-symbolic", css_classes=["accent"],
-                                      visible=False, width_request=30)
-            row.add_prefix(row.indicator)
-            row.add_suffix(Gtk.Label(label=format_time(ch.duration), css_classes=["dim-label", "numeric"]))
-            self.chapter_list.append(row)
-            self._chapter_rows.append(row)
-        self.chapters.set_visible(len(b.chapters) > 1)
+        self.contents.set_book(b)
         self._sync_playing()
 
     def _is_current(self):
@@ -177,19 +179,14 @@ class BookDetailPage(Adw.NavigationPage):
             label = "Resume"
         else:
             label = "Play"
-        self.play_button.set_label(label)
+        self.play_face.set_label(label)
+        self.play_face.set_icon_name("media-playback-pause-symbolic" if label == "Pause"
+                                     else "media-playback-start-symbolic")
         self.progress.set_fraction(self.book.progress)
         self.progress.set_visible(self.book.position > 1 or self.book.finished)
         self.left_label.set_label(time_left_text(self.book))
         idx = self.book.chapter_index(pos) if (current or self.book.position > 1) else -1
-        for i, row in enumerate(self._chapter_rows):
-            active = i == idx
-            row.indicator.set_visible(active)
-            row.num.set_visible(not active)
-            if active:
-                row.add_css_class("current-chapter")
-            else:
-                row.remove_css_class("current-chapter")
+        self.contents.set_current(len(self.book.chapters) if self.book.finished and not current else idx)
 
     def _on_position(self, _player, pos):
         if self._is_current():
@@ -207,9 +204,9 @@ class BookDetailPage(Adw.NavigationPage):
         else:
             self.app.play_book(self.book)
 
-    def _on_chapter(self, _lb, row):
+    def _on_chapter(self, chapter):
         if self._is_current():
-            self.app.jump_to(row.chapter.start, row.chapter.title)
+            self.app.jump_to(chapter.start, chapter.title)
             self.app.player.play()
         else:
-            self.app.play_book(self.book, position=row.chapter.start)
+            self.app.play_book(self.book, position=chapter.start)

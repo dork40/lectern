@@ -168,3 +168,6 @@ python -m pytest                    # tests
 ## License
 
 GPL-3.0-or-later
+
+In short: free to use, change and fork, without any warranty, and at your own risk.
+See the [disclaimer](DISCLAIMER.md).

@@ -193,7 +193,7 @@ class MediaServer:
                                 break
                             self.wfile.write(chunk)
                             remaining -= len(chunk)
-                except (BrokenPipeError, ConnectionResetError):
+                except ConnectionError:
                     pass  # the device closed the connection (normal when seeking)
 
             def _stream(self, spec, head):
@@ -211,7 +211,7 @@ class MediaServer:
                     return
                 try:
                     transcode_mp3(path, start, rate, effects, self.wfile.write)
-                except (BrokenPipeError, ConnectionResetError):
+                except ConnectionError:
                     pass
                 except OSError as e:
                     log.warning("stream failed: %s", e)

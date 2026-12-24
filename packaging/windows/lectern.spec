@@ -29,7 +29,7 @@ a = Analysis(
     excludes=["tkinter", "test", "unittest", "pydoc_data", "numpy", "PIL", "lectern.airplay", "cryptography"],
 )
 
-drop = re.compile(r"share[\\/](locale|themes)[\\/]|share[\\/]icons[\\/]Adwaita[\\/](cursors|\d+x\d+|scalable)[\\/]", re.I)
+drop = re.compile(r"share[\\/](locale|themes|fonts)[\\/]|share[\\/]icons[\\/]Adwaita[\\/](cursors|\d+x\d+|scalable)[\\/]", re.I)
 a.datas = [d for d in a.datas if not drop.search(d[0])]
 
 strings = StringTable("040904B0", [

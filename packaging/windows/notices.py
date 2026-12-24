@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -46,15 +47,25 @@ UPSTREAM = {"libvorbis": "https://raw.githubusercontent.com/xiph/vorbis/v1.3.7/C
             "libtheora": "https://raw.githubusercontent.com/xiph/theora/v1.2.0/COPYING"}
 
 
+OLD_NAMES = {"LGPL2": "LGPL-2.0-or-later", "LGPL2.1": "LGPL-2.1-or-later", "LGPL3": "LGPL-3.0-or-later",
+             "GPL2": "GPL-2.0-or-later", "GPL3": "GPL-3.0-or-later"}
+
+
 def standard_text(name, licences):
     """The licence text from SPDX, for packages that only name it."""
+    done = False
     ids = set(re.findall(r"[A-Za-z][A-Za-z0-9.+-]*\d[A-Za-z0-9.+-]*|MIT|ISC|Zlib", licences.replace("spdx:", "")))
-    for i in ids:
+    for i in sorted(ids):
+        plain = OLD_NAMES.get(i.removesuffix("+"), i.removesuffix("+"))
+        try:
+            text = fetch(f"https://raw.githubusercontent.com/spdx/license-list-data/main/text/{plain}.txt")
+        except urllib.error.HTTPError:
+            print(f"{name}: no standard text for {i!r}")
+            continue
         (out / name).mkdir(exist_ok=True)
-        plain = i if i in ("MIT", "ISC", "Zlib") else i.removesuffix("+")
-        (out / name / f"{i}.txt").write_bytes(
-            fetch(f"https://raw.githubusercontent.com/spdx/license-list-data/main/text/{plain}.txt"))
-    return bool(ids)
+        (out / name / f"{plain}.txt").write_bytes(text)
+        done = True
+    return done
 
 
 small_ffmpeg = {f.name.casefold() for f in (ffmpeg / "bin").glob("*.dll")}

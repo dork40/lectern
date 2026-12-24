@@ -131,6 +131,12 @@ class Application(Adw.Application):
 
     def _setup_style(self):
         display = Gdk.Display.get_default()
+        if IS_WINDOWS:
+            # Windows' own font at its usual 9 pt is a fifth smaller than the text this layout is made for
+            settings = Gtk.Settings.get_default()
+            family, _, size = settings.props.gtk_font_name.rpartition(" ")
+            if family and size == "9":
+                settings.props.gtk_font_name = f"{family} 10.5"
         Gtk.IconTheme.get_for_display(display).add_search_path(str(HERE / "icons"))
         css = Gtk.CssProvider()
         css.load_from_path(str(HERE / "ui" / "style.css"))

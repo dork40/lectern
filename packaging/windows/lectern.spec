@@ -22,7 +22,7 @@ a = Analysis(
     datas=[(str(root / "lectern/icons"), "lectern/icons"), (str(root / "lectern/ui/style.css"), "lectern/ui"),
            (str(root / "data/icons/hicolor"), "share/icons/hicolor")],
     hiddenimports=collect_submodules("lectern.win") + collect_submodules("pychromecast")
-    + collect_submodules("zeroconf"),
+    + collect_submodules("zeroconf") + ["cairo", "gi._gi_cairo"],
     hooksconfig={"gi": {"icons": ["Adwaita"], "themes": [], "languages": [],
                         "module-versions": {"Gtk": "4.0", "Gdk": "4.0"}},
                  "gstreamer": {"include_plugins": GST}},

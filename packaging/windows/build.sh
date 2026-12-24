@@ -15,6 +15,8 @@ done
 python packaging/windows/make_ico.py build/windows/lectern.ico "${icons[@]}"
 
 env -u MSYSTEM python -m PyInstaller --noconfirm --clean --log-level WARN packaging/windows/lectern.spec
-env -u MSYSTEM python packaging/windows/notices.py dist/Lectern
+packaging/windows/ffmpeg.sh build/windows/ffmpeg
+env -u MSYSTEM python packaging/windows/slim.py dist/Lectern build/windows/ffmpeg
+env -u MSYSTEM python packaging/windows/notices.py dist/Lectern build/windows/ffmpeg
 (cd dist && rm -f Lectern-*.zip && zip -qr9 "Lectern-$version-windows-x64.zip" Lectern)
 du -sh dist/Lectern dist/*.zip

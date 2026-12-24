@@ -22,12 +22,12 @@ jobs:
         with:
           msystem: UCRT64
           update: true
-          install: zip
+          install: zip make diffutils
           pacboy: >-
             gtk4:p libadwaita:p adwaita-icon-theme:p librsvg:p python:p python-gobject:p python-cairo:p
             gstreamer:p gst-plugins-base:p gst-plugins-good:p gst-plugins-bad:p gst-plugins-ugly:p gst-libav:p
             python-mutagen:p python-pytest:p python-pip:p python-protobuf:p python-zeroconf:p python-requests:p
-            pyinstaller:p ffmpeg:p
+            pyinstaller:p python-pefile:p ffmpeg:p gcc:p
       - name: Chromecast support
         run: pip install --break-system-packages --no-deps pychromecast casttube
       - name: Unit tests

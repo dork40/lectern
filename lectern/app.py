@@ -23,6 +23,7 @@ from .db import DEFAULT_SETTINGS, Database  # noqa: E402
 from .jumps import JumpLogic, write_log as write_jump_log  # noqa: E402
 from .log import setup_logging  # noqa: E402
 from .mpris import MprisService  # noqa: E402
+from .paths import IS_WINDOWS, inside  # noqa: E402
 from .player import Player  # noqa: E402
 from .scanner import OPENED_ROOT, LibraryWatcher, Scanner, build_book, candidate_for  # noqa: E402
 from .screen import ScreenControl, SleepInhibitor  # noqa: E402
@@ -46,7 +47,11 @@ class Application(Adw.Application):
         if os.environ.get("LECTERN_SCREENSHOT") or os.environ.get("LECTERN_NON_UNIQUE"):
             # dev/test runs must not hand off to (or disturb) a running Lectern
             flags |= Gio.ApplicationFlags.NON_UNIQUE
+        if IS_WINDOWS:
+            # GApplication would start a D-Bus server just for this; win/shell.py does it instead
+            flags |= Gio.ApplicationFlags.NON_UNIQUE
         super().__init__(application_id=APP_ID, flags=flags)
+        self.shell = None             # Windows only: win.shell.ShellWindow
         self.window = None
         self._settings = {}
         self._paused_at = None
@@ -71,14 +76,18 @@ class Application(Adw.Application):
         self.watcher = LibraryWatcher()
         self.fetcher = CoverFetcher()
         self.sleep = SleepTimer(self.player, self.setting)
-        self.mpris = MprisService(self, self.player)
+        if IS_WINDOWS:
+            self._setup_windows()
+        else:
+            self.mpris = MprisService(self, self.player)
         self.screen = ScreenControl()
         self.cast = CastManager()
         self.cast.connect("connected", self._on_cast_connected)
         self.cast.connect("failed", lambda _c, msg: self.toast(msg))
         self.cast.connect("pin-needed", self._on_pin_needed)
         self.player.connect("casting-changed", self._on_casting_changed)
-        self.inhibitor = SleepInhibitor()
+        if not IS_WINDOWS:
+            self.inhibitor = SleepInhibitor()
 
         self.player.connect("state-changed", self._on_player_state)
         self.player.connect("book-finished", self._on_book_finished)
@@ -98,9 +107,27 @@ class Application(Adw.Application):
         self._setup_style()
         self._setup_actions()
         # logout / pkill / systemd stop: quit cleanly so the position is written
-        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        # (Windows: ShellWindow gets a message instead)
+        for sig in () if IS_WINDOWS else (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             GLib.unix_signal_add(GLib.PRIORITY_HIGH, sig, self._on_signal, sig)
         self._autosave_id = GLib.timeout_add_seconds(3, self._autosave)  # worst case after a crash: 3 s lost
+
+    def _setup_windows(self):
+        from .win.media import MediaControls
+        from .win.power import SleepInhibitor as WindowsSleepInhibitor
+        from .win.shell import ShellWindow
+        self.shell = ShellWindow(self.open_paths, self.quit, self.save_progress,
+                                 menu=(("Open Lectern", self.activate), ("Play / Pause", self.toggle),
+                                       ("Quit", self.quit)))
+        self.mpris = MediaControls(self, self.player, self.shell.hwnd)
+        self.inhibitor = WindowsSleepInhibitor()
+
+    def open_paths(self, paths):
+        """A second start handed over its files (none: it only wants the window)."""
+        if paths:
+            self.open([Gio.File.new_for_path(p) for p in paths], "")
+        else:
+            self.activate()
 
     def _setup_style(self):
         display = Gdk.Display.get_default()
@@ -169,6 +196,8 @@ class Application(Adw.Application):
         if self._held:              # coming back from background playback
             self._held = False
             self.release()
+            if self.shell:
+                self.shell.hide_tray()
         self.window.present()
 
     def _on_signal(self, sig):
@@ -192,7 +221,7 @@ class Application(Adw.Application):
             if book:
                 return book.id
             data = build_book(c)
-            if not any(c.path.startswith(r.rstrip("/") + "/") for r in roots):
+            if not any(inside(c.path, r) for r in roots):
                 data["root"] = OPENED_ROOT
             return self.db.upsert_book(data)
 
@@ -259,6 +288,8 @@ class Application(Adw.Application):
             if hint:
                 self.toast(f"{session.name} can't reach this computer — your firewall blocks port "
                            f"{self.cast.port}", "Copy Fix", "app.copy-firewall-fix")
+            elif IS_WINDOWS:
+                self.toast(f"{session.name} can't reach this computer. Is Lectern allowed in Windows Firewall?")
             else:
                 self.toast(f"{session.name} can't reach this computer on port {self.cast.port}")
         return False
@@ -291,6 +322,8 @@ class Application(Adw.Application):
         self.player.shutdown()     # stops casting before our media server goes away
         self.cast.shutdown()
         self.db.close()
+        if self.shell:
+            self.shell.close()
         Adw.Application.do_shutdown(self)
 
     # ------------------------------------------------------------ settings
@@ -309,8 +342,13 @@ class Application(Adw.Application):
             return
         self._held = True
         self.hold()
-        if not self.setting("background_hint_shown"):
+        first = not self.setting("background_hint_shown")
+        if first:
             self.set_setting("background_hint_shown", True)
+        if self.shell:
+            hint = ("Click this icon to bring the window back. Your media keys work as well.",) if first else ()
+            self.shell.show_tray("Lectern keeps playing", *hint)
+        elif first:
             note = Gio.Notification.new("Lectern keeps playing")
             note.set_body("Use your media keys or the media controls to pause. "
                           "Open Lectern again to bring the window back, or quit it from its menu.")
@@ -329,7 +367,7 @@ class Application(Adw.Application):
         self.rescan()
 
     def remove_folder(self, path):
-        if self.player.book and self.player.book.path.startswith(path.rstrip("/") + "/"):
+        if self.player.book and inside(self.player.book.path, path):
             self.save_progress()
             self.player.unload()
         self.db.remove_folder(path)
@@ -593,7 +631,7 @@ class Application(Adw.Application):
         about = Adw.AboutDialog(
             application_name=APP_NAME, application_icon=APP_ID, version=VERSION,
             developer_name="Lectern contributors", license_type=Gtk.License.GPL_3_0,
-            comments="A calm audiobook player for Linux",
+            comments=f"A calm audiobook player for {'Windows' if IS_WINDOWS else 'Linux'}",
             website="https://github.com/dork40/lectern")
         about.present(self.window)
 
@@ -601,5 +639,8 @@ class Application(Adw.Application):
 def main():
     setup_logging()
     log.info("starting %s %s (pid %d)", APP_NAME, VERSION, os.getpid())
+    if IS_WINDOWS:
+        from .win.start import run
+        return run(Application)
     app = Application()
     return app.run(sys.argv)

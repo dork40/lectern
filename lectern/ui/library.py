@@ -4,6 +4,7 @@ from pathlib import Path
 
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
 
+from ..paths import display
 from ..util import format_duration, natural_key
 from .cover import CoverImage
 from .nowplaying import on_screen
@@ -346,7 +347,7 @@ class LibraryPage(Adw.NavigationPage):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, halign=Gtk.Align.CENTER)
         default = Path.home() / "Audiobooks"
         if default.is_dir():
-            use = Gtk.Button(label="Use ~/Audiobooks", css_classes=["pill", "suggested-action"])
+            use = Gtk.Button(label=f"Use {display(default)}", css_classes=["pill", "suggested-action"])
             use.connect("clicked", lambda *_: self.app.add_folder(default))
             box.append(use)
             choose = Gtk.Button(label="Choose Another Folder…", css_classes=["pill"])
@@ -427,8 +428,7 @@ class LibraryPage(Adw.NavigationPage):
             if folders and self.app.scanner.running:
                 self.stack.set_visible_child_name("loading")
             elif folders:
-                home = str(Path.home())
-                where = ", ".join(f.replace(home, "~", 1) for f in folders)
+                where = ", ".join(display(f) for f in folders)
                 self.nobooks.set_description(
                     f"Put .m4b, .mp3, .opus, .flac or .ogg books (or folders of them) into {where}. "
                     "Lectern adds them automatically.")

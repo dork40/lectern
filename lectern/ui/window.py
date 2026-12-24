@@ -5,6 +5,7 @@ from pathlib import Path
 from gi.repository import Adw, Gdk, Gio, GLib, Graphene, Gtk
 
 from ..const import APP_NAME
+from ..paths import IS_WINDOWS
 from .detail import BookDetailPage
 from .bookmarks import edit_note
 from .dialogs import (CoverPickerDialog, EditBookDialog, PreferencesDialog, SleepTimerDialog, StatsDialog,
@@ -120,6 +121,10 @@ class MainWindow(Adw.ApplicationWindow):
         self.app.emit("book-updated", book.id)
 
     def _open_folder(self, book):
+        if IS_WINDOWS:
+            from ..win.shell import show_in_explorer
+            show_in_explorer(book.path) if book.kind == "file" else os.startfile(book.folder)
+            return
         launcher = Gtk.FileLauncher.new(Gio.File.new_for_path(book.path if book.kind == "file" else book.folder))
         if book.kind == "file":
             launcher.open_containing_folder(self, None, None)

@@ -6,6 +6,7 @@ from pathlib import Path
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, PangoCairo
 
 from .. import covers, stats, themes
+from ..paths import display
 from ..sleeptimer import PRESETS
 from ..util import run_in_thread
 from .cover import CoverImage, TEXTURES
@@ -89,7 +90,7 @@ class SleepTimerDialog(Adw.Dialog):
                             GObject.BindingFlags.SYNC_CREATE | GObject.BindingFlags.INVERT_BOOLEAN)
         rows = [fade, fade_len, rewind, whole]
         if app.screen.available:
-            end_dark = Adw.SwitchRow(title="Turn Off Screen and Keyboard Light",
+            end_dark = Adw.SwitchRow(title=f"Turn Off {app.screen.what}",
                                      subtitle="They come back when you touch the keyboard or mouse",
                                      active=bool(app.setting("sleep_end_screen_off")))
             end_dark.connect("notify::active", lambda r, _p: app.set_setting("sleep_end_screen_off", r.get_active()))
@@ -100,7 +101,7 @@ class SleepTimerDialog(Adw.Dialog):
 
         if app.screen.available:
             dark = Adw.PreferencesGroup(title="When the Timer Starts")
-            screen = Adw.SwitchRow(title="Turn Off Screen and Keyboard Light",
+            screen = Adw.SwitchRow(title=f"Turn Off {app.screen.what}",
                                    subtitle="They come back when you touch the keyboard or mouse",
                                    active=bool(app.setting("sleep_screen_off")))
             screen.connect("notify::active", lambda r, _p: app.set_setting("sleep_screen_off", r.get_active()))
@@ -443,10 +444,10 @@ class PreferencesDialog(Adw.PreferencesDialog):
         sleep.add(_spin("Rewind When Timer Ends", "Seconds", 0, 600, 5, s("sleep_rewind_seconds"),
                         lambda v: setv("sleep_rewind_seconds", v)))
         if app.screen.available:
-            sleep.add(_switch("Screen and Keyboard Light Off When Timer Ends",
+            sleep.add(_switch(f"{app.screen.what} Off When Timer Ends",
                               "Back on when you touch the keyboard or mouse", s("sleep_end_screen_off"),
                               lambda v: setv("sleep_end_screen_off", v)))
-            sleep.add(_switch("Screen and Keyboard Light Off When Timer Starts", None, s("sleep_screen_off"),
+            sleep.add(_switch(f"{app.screen.what} Off When Timer Starts", None, s("sleep_screen_off"),
                               lambda v: setv("sleep_screen_off", v)))
         page.add(sleep)
         look = Adw.PreferencesGroup(title="Appearance")
@@ -500,7 +501,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
             self.folders.remove(row)
         self._folder_rows = []
         for path in self.app.db.folders():
-            row = Adw.ActionRow(title=GLib.markup_escape_text(path.replace(str(Path.home()), "~", 1)))
+            row = Adw.ActionRow(title=GLib.markup_escape_text(display(path)))
             row.add_prefix(Gtk.Image(icon_name="folder-symbolic"))
             remove = Gtk.Button(icon_name="user-trash-symbolic", valign=Gtk.Align.CENTER,
                                 css_classes=["flat"], tooltip_text="Remove From Library")

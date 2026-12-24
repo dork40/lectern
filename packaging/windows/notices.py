@@ -54,6 +54,8 @@ OLD_NAMES = {"LGPL2": "LGPL-2.0-or-later", "LGPL2.1": "LGPL-2.1-or-later", "LGPL
 def standard_text(name, licences):
     """The licence text from SPDX, for packages that only name it."""
     done = False
+    if licences.strip() == "LGPL":
+        licences = "LGPL2"
     ids = set(re.findall(r"[A-Za-z][A-Za-z0-9.+-]*\d[A-Za-z0-9.+-]*|MIT|ISC|Zlib", licences.replace("spdx:", "")))
     for i in sorted(ids):
         plain = OLD_NAMES.get(i.removesuffix("+"), i.removesuffix("+"))
@@ -121,7 +123,7 @@ for pkg in sorted(packages):
         (out / base / "COPYING").write_bytes(fetch(UPSTREAM[base]))
         copied = True
     if not copied and not standard_text(base, rows[-1][2]):
-        bare.append(f"{base} ({rows[-1][2]})")
+        bare.append(f"{base} ({rows[-1][2]}): " + ", ".join(str(f.relative_to(bundle)) for f in packages[pkg][:5]))
 
 for name in ("pychromecast", "casttube", "zeroconf", "protobuf", "requests", "urllib3", "idna", "certifi",
              "charset-normalizer", "ifaddr", "mutagen", "PyGObject", "pycairo"):

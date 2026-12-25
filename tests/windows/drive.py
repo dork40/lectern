@@ -254,6 +254,7 @@ def main():
     user32.SetForegroundWindow(wt.HWND(win))
     time.sleep(1)
     b = position("The Quiet Orbit")
+    key(0x09)           # Tab: on the slider the arrow keys move the slider
     key(RIGHT)
     check("arrow key seeks 60 s", wait(lambda: position("The Quiet Orbit") > b + 50, 8), position("The Quiet Orbit"))
     key(ord("D"), CTRL)

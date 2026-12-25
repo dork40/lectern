@@ -32,4 +32,5 @@ jobs:
           export REPO=$PWD LECTERN_NON_UNIQUE=1 LECTERN_AUDIO_SINK="fakesink sync=true" USERPROFILE='C:\lib' HOME='C:\lib' LOCALAPPDATA='C:\lib\local'
           mkdir -p /c/lib/local
           env -u MSYSTEM python tests/windows/first.py
-          for i in 1 2; do echo "START $i"; env -u MSYSTEM python tests/windows/scroll.py 2>&1 | grep -v WARN; done
+          powershell -Command "Set-DisplayResolution -Width 1920 -Height 1080 -Force"; sleep 2
+          for i in 1 2 3; do notepad & sleep 3; echo "START $i"; env -u MSYSTEM python tests/windows/scroll.py 2>&1 | grep -v WARN; taskkill //F //IM notepad.exe >/dev/null 2>&1; done

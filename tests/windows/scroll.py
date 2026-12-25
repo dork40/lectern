@@ -21,7 +21,7 @@ def watch():
         f=w.get_focus(); c=[]
         while f and len(c)<3: c.append(type(f).__name__); f=f.get_parent()
         v=(w.library.scroller.get_vadjustment().get_value(),w.library.scroller.get_vadjustment().get_upper(),w.is_active(),'>'.join(c),w.library.stack.get_visible_child_name())
-        if v!=last[0]: last[0]=v; print("SCROLL..",round(time.time()%100,2),v,flush=True)
+        if v!=last[0]: last[0]=v; print('SCROLL..',round(time.time()%100,2),v,(w.get_width(),w.get_height()),flush=True)
     return True
 GLib.timeout_add(20,watch)
 
@@ -29,14 +29,16 @@ import ctypes
 from ctypes import wintypes as wt
 u=ctypes.WinDLL("user32")
 from lectern.win import shell
+H=[None]
 def hwnd():
+    if H[0]: return H[0]
     found=[]
     @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
     def each(h,_):
         t=ctypes.create_unicode_buffer(64); u.GetWindowTextW(wt.HWND(h),t,64)
         if t.value=="Lectern" and u.IsWindowVisible(wt.HWND(h)): found.append(h)
         return True
-    u.EnumThreadWindows(ctypes.windll.kernel32.GetCurrentThreadId(),each,0); return found[0]
+    u.EnumThreadWindows(ctypes.windll.kernel32.GetCurrentThreadId(),each,0); H[0]=found[0]; print("SCROLL hwnd",len(found)); return found[0]
 def size(m):
     r=wt.RECT(); u.GetClientRect(wt.HWND(hwnd()),ctypes.byref(r)); w=app.window
     print("SCROLL size",m,(r.right,r.bottom),"zoomed",bool(u.IsZoomed(wt.HWND(hwnd()))),"gtk",w.is_maximized(),(w.get_width(),w.get_height()),flush=True); return False

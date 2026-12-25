@@ -211,8 +211,10 @@ def main():
     con.commit()
     con.close()
 
+    t = time.monotonic()
     app = start()
-    win = wait(lambda: windows(app.pid), 60)[0]
+    win = wait(lambda: windows(app.pid), 60, 0.05)[0]
+    print(f"     second start: window after {time.monotonic() - t:.1f} s")
     user32.SetForegroundWindow(wt.HWND(win))
     time.sleep(1.5)
     click(win, 0, int(os.environ.get("USE_BUTTON_Y", "531")))
@@ -233,6 +235,7 @@ def main():
     playing = wait(lambda: position("Straße nach Süden") > 1, 15)
     check("it plays the file it was given", playing, position("Straße nach Süden"))
     check("still one window", len(windows(app.pid)) == 1)
+    check("and comes to the front", wait(lambda: user32.GetForegroundWindow() == win, 3))
     shot("3-now-playing", win)
 
     # the book with chapters: seek, bookmark, speed
@@ -257,7 +260,7 @@ def main():
     marks = wait(lambda: sql("SELECT position FROM bookmarks"), 5)
     check("bookmark", marks and marks[0][0] > 60, marks)
     shot("4-bookmark", win)
-    time.sleep(5)      # the message about the bookmark covers the buttons
+    time.sleep(12)     # the messages about new books and the bookmark cover the buttons
     click(win, -84, 741)
     shot("5-speed-menu", win)
     click(win, *json.loads(os.environ.get("SPEED_2X", "[0, 600]")))
@@ -304,7 +307,11 @@ def main():
     user32.PostMessageW(wt.HWND(win), 0x10, 0, 0)
     time.sleep(2)
     a = position("Short Stories at Night")
+    user32.SetForegroundWindow(user32.FindWindowW("Shell_TrayWnd", None))
+    key(ord("B"), 0x5B)         # Win+B, Enter: the icons behind the little arrow
+    key(0x0D)
     shot("10-closed-desktop", whole=True)
+    key(ESC)
     time.sleep(5)
     check("goes on playing with the window closed",
           app.poll() is None and not windows(app.pid) and position("Short Stories at Night") > a)

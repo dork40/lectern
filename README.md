@@ -206,5 +206,10 @@ and the zip.
 
 ## License
 
-GPL-3.0-or-later. The Windows download also contains GTK, GStreamer, Python and other libraries; their
-licences and sources are listed in its `licenses` folder.
+GPL-3.0-or-later
+
+In short: free to use, change and fork, without any warranty, and at your own risk.
+See the [disclaimer](DISCLAIMER.md).
+
+The Windows download also contains GTK, GStreamer, Python and other libraries; their licences and
+sources are listed in its `licenses` folder.

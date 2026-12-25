@@ -224,6 +224,7 @@ class ShellWindow:
     def show_tray(self, title=None, text=None):
         """Show the icon, with a balloon if there is a text."""
         self._tray = self._notify(NIM_MODIFY if self._tray else NIM_ADD, title, text)
+        log.info("icon in the notification area: %s", self._tray)
         return self._tray
 
     def hide_tray(self):

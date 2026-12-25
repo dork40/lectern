@@ -45,4 +45,4 @@ for label, how in (("button", button), ("winup", winup), ("showwindow", lambda: 
     win = wait(lambda: windows(app.pid), 60, 0.05)[0]
     time.sleep(4)
     go(label, how)
-    subprocess.run(["taskkill", "/PID", str(app.pid)], capture_output=True); app.wait(20)
+    subprocess.run(["taskkill", "/F", "/PID", str(app.pid)], capture_output=True); app.wait(20)

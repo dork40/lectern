@@ -252,8 +252,8 @@ class ShellWindow:
             self.hwnd = None
 
 
-def is_zoomed(title=APP_NAME):
-    """Does Windows see the main window as maximised? None: minimised, or no window."""
+def main_window(title=APP_NAME):
+    """The handle of Lectern's window. Ask before a menu is open: menus are windows with the same title."""
     found = []
 
     @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
@@ -266,9 +266,15 @@ def is_zoomed(title=APP_NAME):
                 found.append(hwnd)
         return True
     user32.EnumThreadWindows(kernel32.GetCurrentThreadId(), each, 0)
-    if not found or user32.IsIconic(wt.HWND(found[0])):
+    return found[0] if found else None
+
+
+def is_zoomed(hwnd):
+    """Does Windows see the window as maximised? None: minimised or hidden."""
+    hwnd = wt.HWND(hwnd)
+    if user32.IsIconic(hwnd) or not user32.IsWindowVisible(hwnd):
         return None
-    return bool(user32.IsZoomed(wt.HWND(found[0])))
+    return bool(user32.IsZoomed(hwnd))
 
 
 def show_in_explorer(path):

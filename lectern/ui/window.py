@@ -319,20 +319,22 @@ class MainWindow(Adw.ApplicationWindow):
         if surface is not None:
             surface.connect("notify::state", self._on_toplevel_state)
             if IS_WINDOWS:
-                self._zoom_check = 0
+                self._zoom_check, self._zoomed, self._hwnd = 0, False, None
                 surface.connect("layout", self._on_layout)
 
     def _on_layout(self, *_a):
-        """Maximised or restored from the taskbar menu: GTK doesn't notice, and draws the window in its
-        old size as soon as a menu opens. So tell it."""
+        """Maximised or restored from the taskbar menu: GTK follows, but goes back to the size it asked for
+        itself as soon as a menu opens. So have it ask for the same."""
         if not self._zoom_check:
             self._zoom_check = GLib.timeout_add(150, self._sync_zoom)
 
     def _sync_zoom(self):
-        from ..win.shell import is_zoomed
+        from ..win.shell import is_zoomed, main_window
         self._zoom_check = 0
-        zoomed = is_zoomed()
-        if zoomed is not None and zoomed != self.is_maximized():
+        self._hwnd = self._hwnd or main_window()
+        zoomed = is_zoomed(self._hwnd) if self._hwnd else None
+        if zoomed is not None and zoomed != self._zoomed:
+            self._zoomed = zoomed
             self.maximize() if zoomed else self.unmaximize()
         return False
 

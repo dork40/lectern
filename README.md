@@ -83,7 +83,9 @@ It is the same app with the same look. What is different on Windows:
 **What has been tested:** every change is tried on GitHub's Windows Server 2025 machines, where the
 finished program plays a made-up library without a sound card: chapters, seeking, speed, bookmarks,
 sleep timer, closing and reopening. Sound from real speakers, casting to real devices, turning a
-real screen off, and Windows 10 or 11 on an ordinary PC have **not** been tested yet.
+real screen off, and Windows 10 or 11 on an ordinary PC have **not** been tested yet. Known limit:
+dragging the window to a screen edge and <kbd>Win</kbd>+<kbd>↑</kbd> did not snap it there; the maximise button and
+a double-click on the title bar work.
 
 ## Privacy & security
 

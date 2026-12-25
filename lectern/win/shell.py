@@ -2,7 +2,7 @@
 
 * a second start hands its files to the running Lectern and ends (Linux: D-Bus activation)
 * an icon in the notification area while a book plays with the window closed
-* logging off, shutting down or a polite "end task" saves the position first (Linux: SIGTERM)
+* logging off and shutting down save the position first (Linux: SIGTERM)
 * owner of the media controls (see media.py)
 
 GLib's main loop dispatches the messages of every window of its thread, so nothing runs extra.

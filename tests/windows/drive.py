@@ -336,9 +336,9 @@ def main():
     key(0xBC, CTRL)
     shot("12-preferences", win)
     key(ESC)
-    # what Windows does at log-off, and Task Manager's "End task" for a program that answers
+    # paused, so closing the window ends the program instead of moving it to the notification area
     subprocess.run(["taskkill", "/PID", str(app.pid)], capture_output=True)
-    check("a polite end-task closes it", wait(lambda: app.poll() is not None, 10), app.poll())
+    check("closing the window while paused ends it", wait(lambda: app.poll() is not None, 10), app.poll())
 
 
 try:

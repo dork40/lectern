@@ -10,22 +10,35 @@ for d in (HOME / "Temp", HOME / "AppData/Local", HOME / "AppData/Roaming", PROGR
 with zipfile.ZipFile(glob.glob(str(artifacts / "Lectern-*.zip"))[0]) as z:
     z.extractall(PROGRAM.parents[1])
 BOOKS.mkdir()
-for i in range(24):
-    fg = i % 3        # 0: leave alone, 1: to the front at once, 2: to the front after 1.5 s
+with zipfile.ZipFile(artifacts / "testlib.zip") as z:
+    z.extractall(BOOKS)
+
+def state(win):
+    fg = user32.GetForegroundWindow()
+    return (*rect(win), "MAX" if user32.IsZoomed(wt.HWND(win)) else "", "fg" if fg == win else f"other:{fg}")
+
+for i in range(26):
+    shutil.rmtree(DATA, ignore_errors=True)
+    log = []
     app = start()
-    t0 = time.monotonic()
-    win = wait(lambda: windows(app.pid), 60, 0.02)[0]
-    seen, front, t1 = [], False, time.monotonic()
-    while time.monotonic() - t1 < 4:
-        el = time.monotonic() - t1
-        if not front and (fg == 1 or fg == 2 and el > 1.5):
-            user32.SetForegroundWindow(wt.HWND(win)); front = True
-        s = (*rect(win), "MAX" if user32.IsZoomed(wt.HWND(win)) else "")
-        if not seen or seen[-1][1] != s:
-            seen.append((round(el, 2), s))
-        time.sleep(0.02)
-    print(i, "front" + str(fg), f"start {t1 - t0:.1f}", *seen, flush=True)
-    if user32.IsZoomed(wt.HWND(win)):
-        shot(f"max{i}", whole=True)
+    win = wait(lambda: windows(app.pid), 60, 0.05)[0]
+    log.append(("shown", state(win)))
+    user32.SetForegroundWindow(wt.HWND(win))
+    for _ in range(15):
+        time.sleep(0.1)
+        if state(win) != log[-1][1]: log.append(("wait", state(win)))
+    ox, oy, w, h = rect(win)
+    user32.SetCursorPos(ox + w // 2, oy + 531); time.sleep(0.15)
+    if state(win) != log[-1][1]: log.append(("moved", state(win)))
+    user32.mouse_event(2, 0, 0, 0, 0); time.sleep(0.06)
+    if state(win) != log[-1][1]: log.append(("down", state(win)))
+    user32.mouse_event(4, 0, 0, 0, 0)
+    for _ in range(30):
+        time.sleep(0.1)
+        if state(win) != log[-1][1]: log.append(("after", state(win)))
+    n = len(sql("SELECT 1 FROM books"))
+    print(i, n, *log, flush=True)
+    if user32.IsZoomed(wt.HWND(win)) or not n:
+        shot(f"bad{i}", whole=True)
     subprocess.run(["taskkill", "/PID", str(app.pid)], capture_output=True)
     app.wait(20)

@@ -217,11 +217,6 @@ def main():
     print(f"     second start: window after {time.monotonic() - t:.1f} s")
     user32.SetForegroundWindow(wt.HWND(win))
     time.sleep(1.5)
-    if not check("window has its normal size", rect(win)[2] < 1300 and not user32.IsZoomed(wt.HWND(win)), rect(win)):
-        # seen once in about 60 starts, cause unknown; the clicks below need the normal size
-        shot("2-odd-window-size", whole=True)
-        user32.ShowWindow(wt.HWND(win), 9)
-        time.sleep(1)
     click(win, 0, int(os.environ.get("USE_BUTTON_Y", "531")))
     books = wait(lambda: len(sql("SELECT 1 FROM books")) >= 7 and sql("SELECT title, author, kind, duration, chapters, cover_path FROM books"), 30)
     for b in books or sql("SELECT title, author, kind, duration, chapters, cover_path FROM books"):

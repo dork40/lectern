@@ -17,28 +17,32 @@ def state(win):
     fg = user32.GetForegroundWindow()
     return (*rect(win), "MAX" if user32.IsZoomed(wt.HWND(win)) else "", "fg" if fg == win else f"other:{fg}")
 
-for i in range(26):
-    shutil.rmtree(DATA, ignore_errors=True)
-    log = []
-    app = start()
-    win = wait(lambda: windows(app.pid), 60, 0.05)[0]
-    log.append(("shown", state(win)))
-    user32.SetForegroundWindow(wt.HWND(win))
-    for _ in range(15):
-        time.sleep(0.1)
-        if state(win) != log[-1][1]: log.append(("wait", state(win)))
+DATA.mkdir(parents=True, exist_ok=True)
+con = None
+def go(label, maximise):
+    user32.SetForegroundWindow(wt.HWND(win)); time.sleep(.5)
+    maximise(); time.sleep(1.5)
+    print(label, "maximised:", state(win), flush=True); shot(label + "-1", whole=True)
     ox, oy, w, h = rect(win)
-    user32.SetCursorPos(ox + w // 2, oy + 531); time.sleep(0.15)
-    if state(win) != log[-1][1]: log.append(("moved", state(win)))
-    user32.mouse_event(2, 0, 0, 0, 0); time.sleep(0.06)
-    if state(win) != log[-1][1]: log.append(("down", state(win)))
-    user32.mouse_event(4, 0, 0, 0, 0)
-    for _ in range(30):
-        time.sleep(0.1)
-        if state(win) != log[-1][1]: log.append(("after", state(win)))
-    n = len(sql("SELECT 1 FROM books"))
-    print(i, n, *log, flush=True)
-    if user32.IsZoomed(wt.HWND(win)) or not n:
-        shot(f"bad{i}", whole=True)
-    subprocess.run(["taskkill", "/PID", str(app.pid)], capture_output=True)
-    app.wait(20)
+    click(win, -84, SPEED(h)); time.sleep(.7)
+    print(label, "speed clicked:", state(win), flush=True); shot(label + "-2", whole=True)
+    key(ESC); time.sleep(.5)
+    print(label, "after esc:", state(win), flush=True)
+    key(ord("T"), CTRL); time.sleep(1); shot(label + "-3", whole=True)
+    print(label, "dialog:", state(win), flush=True)
+    key(ESC); time.sleep(.5)
+def SPEED(h): return h - 107
+def winup():
+    user32.keybd_event(0x5B,0,0,0); user32.keybd_event(0x26,user32.MapVirtualKeyW(0x26,0),1,0); time.sleep(.05)
+    user32.keybd_event(0x26,user32.MapVirtualKeyW(0x26,0),3,0); user32.keybd_event(0x5B,0,2,0)
+def button():
+    ox, oy, w, h = rect(win); click(win, w // 2 - 85, 51)
+def restore():
+    user32.ShowWindow(wt.HWND(win), 9); time.sleep(1)
+for label, how in (("button", button), ("winup", winup), ("showwindow", lambda: user32.ShowWindow(wt.HWND(win), 3))):
+    shutil.rmtree(DATA, ignore_errors=True)
+    app = start(BOOKS / "Mara Ellison/The Quiet Orbit.m4b")
+    win = wait(lambda: windows(app.pid), 60, 0.05)[0]
+    time.sleep(4)
+    go(label, how)
+    subprocess.run(["taskkill", "/PID", str(app.pid)], capture_output=True); app.wait(20)

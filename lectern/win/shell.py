@@ -252,6 +252,25 @@ class ShellWindow:
             self.hwnd = None
 
 
+def is_zoomed(title=APP_NAME):
+    """Does Windows see the main window as maximised? None: minimised, or no window."""
+    found = []
+
+    @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+    def each(hwnd, _):
+        text = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(wt.HWND(hwnd), text, 64)
+        if text.value.startswith("gdk"):
+            user32.GetWindowTextW(wt.HWND(hwnd), text, 64)
+            if text.value == title and user32.IsWindowVisible(wt.HWND(hwnd)):
+                found.append(hwnd)
+        return True
+    user32.EnumThreadWindows(kernel32.GetCurrentThreadId(), each, 0)
+    if not found or user32.IsIconic(wt.HWND(found[0])):
+        return None
+    return bool(user32.IsZoomed(wt.HWND(found[0])))
+
+
 def show_in_explorer(path):
     """Open the folder with the file selected."""
     import subprocess

@@ -274,6 +274,19 @@ def main():
     b, dt = position("The Quiet Orbit"), time.monotonic() - t
     check("and it plays that fast", rate and abs((b - a) / dt - rate) < 0.6, f"{(b - a) / dt:.2f}x")
 
+    # maximised and restored the way the taskbar menu does it
+    normal = rect(win)
+    user32.PostMessageW(wt.HWND(win), 0x112, 0xF030, 0)
+    time.sleep(1.5)
+    full = rect(win)
+    click(win, -84, -107)
+    shot("6-maximised", win)
+    check("maximised window keeps its size when a menu opens", full[2] == 1920 and rect(win) == full, (full, rect(win)))
+    key(ESC)
+    user32.PostMessageW(wt.HWND(win), 0x112, 0xF120, 0)
+    time.sleep(1.5)
+    check("and goes back", rect(win) == normal, (normal, rect(win)))
+
     # sleep timer: 8 seconds, from the dialog
     media_session("$null = Await ($s.TryPauseAsync()) ([bool])")
     time.sleep(1)

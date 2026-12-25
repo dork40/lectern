@@ -318,6 +318,24 @@ class MainWindow(Adw.ApplicationWindow):
         surface = self.get_surface()
         if surface is not None:
             surface.connect("notify::state", self._on_toplevel_state)
+            if IS_WINDOWS:
+                self._zoom_check, self._zoomed = 0, False
+                surface.connect("layout", self._on_layout)
+
+    def _on_layout(self, *_a):
+        """Maximised or restored from the taskbar menu: GTK follows, but goes back to the size it asked for
+        itself as soon as a menu opens. So have it ask for the same."""
+        if not self._zoom_check:
+            self._zoom_check = GLib.timeout_add(150, self._sync_zoom)
+
+    def _sync_zoom(self):
+        from ..win.shell import is_zoomed
+        self._zoom_check = 0
+        zoomed = is_zoomed()
+        if zoomed is not None and zoomed != self._zoomed:
+            self._zoomed = zoomed
+            self.maximize() if zoomed else self.unmaximize()
+        return False
 
     def _on_toplevel_state(self, *_a):
         # position ticks are skipped while minimized/suspended; catch up when shown again

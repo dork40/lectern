@@ -16,9 +16,24 @@ class Spy:
         return f
 
 
+class Bar(Spy):
+    """A progress bar 1000 pixels wide that counts how often it is drawn again."""
+
+    def __init__(self, fraction=0.0, width=1000):
+        super().__init__()
+        self.get_fraction = lambda: self.fraction
+        self.get_width = lambda: width
+        self.get_scale_factor = lambda: 1
+        self.fraction = fraction
+
+    def set_fraction(self, fraction):
+        self.fraction = fraction
+        self.calls += 1
+
+
 def fake(mapped):
     player = types.SimpleNamespace(book=object(), duration=100.0, position=10.0, rate=1.0)
-    return types.SimpleNamespace(app=types.SimpleNamespace(player=player), progress=Spy(),
+    return types.SimpleNamespace(app=types.SimpleNamespace(player=player), progress=Bar(),
                                  get_mapped=lambda: mapped)
 
 
@@ -85,7 +100,7 @@ def _fixed_time_left(monkeypatch):
 def detail_fake(mapped):
     dp = pytest.importorskip("lectern.ui.detail")
     book = types.SimpleNamespace(position=0.0, progress=0.5)
-    w = types.SimpleNamespace(book=book, progress=Spy(), left_label=Spy(), _is_current=lambda: True,
+    w = types.SimpleNamespace(book=book, progress=Bar(), left_label=Spy(), _is_current=lambda: True,
                               get_mapped=lambda: mapped, get_root=lambda: None)
     w._sync_progress = lambda *a: dp.BookDetailPage._sync_progress(w, *a)
     return dp, w

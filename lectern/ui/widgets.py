@@ -7,6 +7,17 @@ from ..util import format_time
 SPEED_PRESETS = (0.8, 1.0, 1.25, 1.5, 1.75, 2.0)
 
 
+def visible_step(widget):
+    """The smallest part of a bar's length that can be seen: one pixel of the screen."""
+    return 1 / max(1, widget.get_width() * widget.get_scale_factor())
+
+
+def move_bar(bar, fraction):
+    """set_fraction draws the window again every time; in a ten hour book the bar moves a pixel in half a minute."""
+    if abs(bar.get_fraction() - fraction) >= visible_step(bar) or not bar.get_width():
+        bar.set_fraction(fraction)
+
+
 class SkipButton(Gtk.Button):
     """Circular-arrow button with the (configurable) skip length drawn inside. fine=True is the smaller pair."""
 

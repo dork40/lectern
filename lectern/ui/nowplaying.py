@@ -6,7 +6,7 @@ from gi.repository import Adw, Gdk, GLib, Graphene, Gtk
 from ..util import format_duration, format_time
 from .bookmarks import BookmarkList
 from .cover import TEXTURES, CoverImage
-from .widgets import AudioButton, CastButton, SkipButton, SpeedButton, TimerIndicator
+from .widgets import AudioButton, CastButton, SkipButton, SpeedButton, TimerIndicator, move_bar, visible_step
 
 
 _HIDDEN_STATES = 0
@@ -215,7 +215,7 @@ class NowPlayingView(Adw.BreakpointBin):
 
         p.connect("book-changed", lambda *_: self._sync_book())
         p.connect("state-changed", lambda *_: self._sync_state())
-        p.connect("position-changed", lambda _p, pos: self._sync_position(pos))
+        p.connect("position-changed", lambda _p, pos: self._on_position(pos))
         p.connect("chapter-changed", lambda *_: self._sync_chapter())
         p.connect("rate-changed", lambda *_: self._sync_position(p.position))
         p.connect("casting-changed", lambda *_: self._sync_casting())
@@ -293,6 +293,17 @@ class NowPlayingView(Adw.BreakpointBin):
             return ch.start, ch.end
         return 0.0, p.duration
 
+    def _on_position(self, pos):
+        """A position tick (4x/s): only draw when the slider moves a pixel or a time changes."""
+        if not self.app.player.book or self._scrubbing or not on_screen(self):
+            return
+        start, end = self._bounds()
+        adj = self.scale.get_adjustment()
+        moved = abs(min(max(pos, start), end) - adj.get_value())
+        if (moved >= (end - start) * visible_step(self.scale) or (adj.get_lower(), adj.get_upper()) != (start, end)
+                or self._times(pos, start, end) != (self.elapsed.get_label(), self.remaining.get_label())):
+            self._sync_position(pos)
+
     def _sync_position(self, pos):
         p = self.app.player
         if not p.book or self._scrubbing or not on_screen(self):
@@ -302,10 +313,16 @@ class NowPlayingView(Adw.BreakpointBin):
         adj.configure(min(max(pos, start), end), start, end, 5, 30, 0)
         self._set_time_labels(pos, start, end)
 
+    @staticmethod
+    def _times(pos, start, end):
+        hours = end - start >= 3600
+        return format_time(pos - start, force_hours=hours), "-" + format_time(end - pos, force_hours=hours)
+
     def _set_time_labels(self, pos, start, end):
         p = self.app.player
-        self.elapsed.set_label(format_time(pos - start, force_hours=end - start >= 3600))
-        self.remaining.set_label("-" + format_time(end - pos, force_hours=end - start >= 3600))
+        elapsed, remaining = self._times(pos, start, end)
+        self.elapsed.set_label(elapsed)
+        self.remaining.set_label(remaining)
         left = max(0.0, p.duration - pos)
         pct = int(100 * pos / p.duration) if p.duration else 0
         text = f"{format_duration(left)} left in book · {pct}%"
@@ -420,4 +437,4 @@ class MiniPlayer(Gtk.Box):
         if not force and not on_screen(self):
             return   # hidden (Now Playing open / window unmapped); resynced on map
         d = self.app.player.duration
-        self.progress.set_fraction(pos / d if d else 0)
+        move_bar(self.progress, pos / d if d else 0)

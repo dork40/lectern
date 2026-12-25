@@ -6,7 +6,7 @@ from .bookmarks import BookmarkList
 from .cover import CoverImage
 from .library import time_left_text
 from .nowplaying import on_screen
-from .widgets import TimerIndicator
+from .widgets import TimerIndicator, move_bar
 
 
 class BookDetailPage(Adw.NavigationPage):
@@ -198,7 +198,7 @@ class BookDetailPage(Adw.NavigationPage):
                 self._sync_progress()
 
     def _sync_progress(self, *_a):
-        self.progress.set_fraction(self.book.progress)
+        move_bar(self.progress, self.book.progress)
         self.left_label.set_label(time_left_text(self.book))
 
     def _on_play(self, _btn):

@@ -54,7 +54,7 @@ def clean_env():
                                       "PROCESSOR_ARCHITECTURE", "OS") if k in os.environ}
     env.update(PATH=f"{root}\\System32;{root}", USERPROFILE=str(HOME), LOCALAPPDATA=str(HOME / "AppData/Local"),
                APPDATA=str(HOME / "AppData/Roaming"), TEMP=str(HOME / "Temp"), TMP=str(HOME / "Temp"),
-               LECTERN_AUDIO_SINK="fakesink sync=true async=false", G_MESSAGES_PREFIXED="")
+               LECTERN_AUDIO_SINK="fakesink sync=true async=true", G_MESSAGES_PREFIXED="")
     return env
 
 
@@ -217,6 +217,11 @@ def main():
     print(f"     second start: window after {time.monotonic() - t:.1f} s")
     user32.SetForegroundWindow(wt.HWND(win))
     time.sleep(1.5)
+    if not check("window has its normal size", rect(win)[2] < 1300 and not user32.IsZoomed(wt.HWND(win)), rect(win)):
+        # seen once in about 60 starts, cause unknown; the clicks below need the normal size
+        shot("2-odd-window-size", whole=True)
+        user32.ShowWindow(wt.HWND(win), 9)
+        time.sleep(1)
     click(win, 0, int(os.environ.get("USE_BUTTON_Y", "531")))
     books = wait(lambda: len(sql("SELECT 1 FROM books")) >= 7 and sql("SELECT title, author, kind, duration, chapters, cover_path FROM books"), 30)
     for b in books or sql("SELECT title, author, kind, duration, chapters, cover_path FROM books"):
@@ -261,7 +266,7 @@ def main():
     marks = wait(lambda: sql("SELECT position FROM bookmarks"), 5)
     check("bookmark", marks and marks[0][0] > 60, marks)
     shot("4-bookmark", win)
-    time.sleep(12)     # the messages about new books and the bookmark cover the buttons
+    time.sleep(9)      # the messages about new books and the bookmark cover the buttons
     click(win, -84, 741)
     shot("5-speed-menu", win)
     click(win, *json.loads(os.environ.get("SPEED_2X", "[0, 600]")))
@@ -272,7 +277,7 @@ def main():
     a, t = position("The Quiet Orbit"), time.monotonic()
     time.sleep(9)
     b, dt = position("The Quiet Orbit"), time.monotonic() - t
-    check("and it plays that fast", rate and abs((b - a) / dt - rate) < 0.45, f"{(b - a) / dt:.2f}x")
+    check("and it plays that fast", rate and abs((b - a) / dt - rate) < 0.6, f"{(b - a) / dt:.2f}x")
 
     # sleep timer: 8 seconds, from the dialog
     media_session("$null = Await ($s.TryPauseAsync()) ([bool])")

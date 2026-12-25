@@ -4,28 +4,43 @@ on:
     branches: [windows-probe]
 permissions:
   contents: read
-  actions: read
 jobs:
   probe:
     runs-on: windows-latest
     timeout-minutes: 25
+    defaults:
+      run:
+        shell: msys2 {0}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: msys2/setup-msys2@v2
         with:
-          path: artifacts
-          merge-multiple: true
-          run-id: 51699761556
-          github-token: ${{ github.token }}
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-      - run: pip install pillow
-      - run: python tests/windows/drive.py artifacts shots
-        env:
-          PYTHONUTF8: "1"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: screenshots
-          path: shots
+          msystem: UCRT64
+          update: true
+          install: zip make diffutils
+          pacboy: >-
+            gtk4:p libadwaita:p adwaita-icon-theme:p librsvg:p python:p python-gobject:p python-cairo:p
+            gstreamer:p gst-plugins-base:p gst-plugins-good:p gst-plugins-bad:p gst-plugins-ugly:p gst-libav:p
+            python-mutagen:p python-pytest:p python-pip:p python-protobuf:p python-zeroconf:p python-requests:p
+            pyinstaller:p python-pefile:p ffmpeg:p gcc:p
+      - name: Chromecast support
+        run: pip install --break-system-packages --no-deps pychromecast casttube
+      - name: Scroll
+        run: |
+          tests/windows/make_library.sh /c/lib/Audiobooks
+          export REPO=$PWD LECTERN_NON_UNIQUE=1 LECTERN_AUDIO_SINK="fakesink sync=true" USERPROFILE='C:\lib' HOME='C:\lib' LOCALAPPDATA='C:\lib\local'
+          mkdir -p /c/lib/local
+          cat > first.py <<'E'
+          import os,sys
+          sys.path.insert(0,os.environ['REPO'])
+          from gi.repository import GLib
+          from lectern.const import DB_PATH, ensure_dirs
+          from lectern.db import Database
+          from lectern.scanner import Scanner
+          ensure_dirs(); db=Database(DB_PATH); db.add_folder("C:\\lib\\Audiobooks"); db.set_setting("cover_auto_fetch",False)
+          l=GLib.MainLoop(); s=Scanner(db); s.connect("finished",lambda *a:l.quit()); s.scan(); l.run()
+          for b in db.all_books()[:3]: db.save_progress(b.id,12.0)
+          db.set_setting("last_book",db.all_books()[0].id)
+          E
+          env -u MSYSTEM python first.py
+          for i in 1 2 3; do echo "START $i"; env -u MSYSTEM python tests/windows/scroll.py 2>&1 | grep -v WARN; done

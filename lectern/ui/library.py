@@ -378,6 +378,13 @@ class LibraryPage(Adw.NavigationPage):
         self._cache = {k: w for k, w in self._cache.items() if k in live}
         self.rebuild()
 
+    def _keep_focus(self):
+        """The "Use this folder" button is gone once books appear. Without a new place the focus goes to the
+        next message, and a message with the focus never goes away."""
+        if self.window.get_focus() is None and self.get_mapped():
+            self.scroller.child_focus(Gtk.DirectionType.TAB_FORWARD)
+        return False
+
     def _set_wide(self, wide):
         if wide != self.wide:
             self.wide = wide
@@ -444,6 +451,7 @@ class LibraryPage(Adw.NavigationPage):
             self.stack.set_visible_child_name("nomatch")
             return
         self.stack.set_visible_child_name("library")
+        GLib.idle_add(self._keep_focus)
         for title, books in self._grouped(visible):
             section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
             if title is not None:

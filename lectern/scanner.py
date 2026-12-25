@@ -15,6 +15,7 @@ from gi.repository import Gio, GLib, GObject
 from . import metadata
 from .const import AUDIO_EXTS, CACHE_DIR, COVER_CACHE
 from .models import Chapter, Track
+from .paths import IS_WINDOWS, inside, skip_dir
 from .util import natural_key
 
 log = logging.getLogger(__name__)
@@ -162,7 +163,7 @@ def discover(root):
     root = str(root)
     out = []
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-        dirnames[:] = sorted((d for d in dirnames if not d.startswith(".")), key=natural_key)
+        dirnames[:] = sorted((d for d in dirnames if not skip_dir(d)), key=natural_key)
         audio = _audio_in(dirpath, filenames)
 
         # Merge disc subfolders into this folder's book.
@@ -374,7 +375,7 @@ OPENED_ROOT = ""   # root of books opened from a file manager, outside the libra
 def candidate_for(path, roots):
     """The Candidate (book) a file or folder opened from outside belongs to, or None."""
     path = os.path.realpath(path)
-    root = next((r for r in roots if path == r or path.startswith(r.rstrip("/") + "/")), None)
+    root = next((r for r in roots if path == r or inside(path, r)), None)
     if os.path.isdir(path):
         found = discover(path)
         for c in found:
@@ -517,7 +518,8 @@ class Scanner(GObject.Object):
 
 
 class LibraryWatcher(GObject.Object):
-    """Recursive Gio.FileMonitor wrapper that emits a debounced 'changed' signal."""
+    """Watches library folders and emits a debounced 'changed' signal: a Gio.FileMonitor per folder,
+    on Windows one recursive watch per library folder (win/watch.py)."""
 
     __gsignals__ = {"changed": (GObject.SignalFlags.RUN_FIRST, None, ())}
     DEBOUNCE_MS = 2500
@@ -533,13 +535,25 @@ class LibraryWatcher(GObject.Object):
             m.cancel()
         self._monitors.clear()
         log.debug("watching %s", roots)
+        if IS_WINDOWS:
+            self._watch_trees(roots)
+            return
         for root in roots:
             for dirpath, dirnames, _ in os.walk(root):
-                dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+                dirnames[:] = [d for d in dirnames if not skip_dir(d)]
                 self._add(dirpath)
                 if len(self._monitors) >= self.MAX_DIRS:
                     log.warning("not watching more than %d folders", self.MAX_DIRS)
                     return
+
+    def _watch_trees(self, roots):
+        from .util import idle
+        from .win.watch import TreeWatch
+        for root in roots:
+            try:
+                self._monitors[root] = TreeWatch(root, lambda path: idle(self._schedule, path))
+            except OSError as e:
+                log.warning("cannot watch %s: %s", root, e)
 
     def _add(self, path):
         try:
@@ -562,6 +576,9 @@ class LibraryWatcher(GObject.Object):
             return
         if event in (Gio.FileMonitorEvent.CREATED, Gio.FileMonitorEvent.MOVED_IN) and os.path.isdir(file.get_path() or ""):
             self._add(file.get_path())
+        self._schedule()
+
+    def _schedule(self, _path=None):
         if self._timeout:
             GLib.source_remove(self._timeout)
         self._timeout = GLib.timeout_add(self.DEBOUNCE_MS, self._fire)

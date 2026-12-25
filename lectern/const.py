@@ -1,5 +1,4 @@
-import os
-from pathlib import Path
+from .paths import base_dirs
 
 APP_ID = "io.github.dork40.Lectern"
 APP_NAME = "Lectern"
@@ -8,14 +7,7 @@ VERSION = "0.10.0"
 # bump when scanning/metadata rules change: existing libraries get one full rescan
 SCAN_VERSION = 4
 
-
-def _xdg(var, fallback):
-    return Path(os.environ.get(var) or Path.home() / fallback)
-
-
-DATA_DIR = _xdg("XDG_DATA_HOME", ".local/share") / APP_SLUG
-CACHE_DIR = _xdg("XDG_CACHE_HOME", ".cache") / APP_SLUG
-STATE_DIR = _xdg("XDG_STATE_HOME", ".local/state") / APP_SLUG
+DATA_DIR, CACHE_DIR, STATE_DIR = base_dirs(APP_SLUG)
 COVER_CACHE = CACHE_DIR / "covers"
 THUMB_CACHE = CACHE_DIR / "thumbs"
 DB_PATH = DATA_DIR / "library.db"

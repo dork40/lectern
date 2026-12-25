@@ -5,6 +5,7 @@ from pathlib import Path
 from gi.repository import Adw, Gdk, Gio, GLib, Graphene, Gtk
 
 from ..const import APP_NAME
+from ..paths import IS_WINDOWS
 from .detail import BookDetailPage
 from .bookmarks import edit_note
 from .dialogs import (CoverPickerDialog, EditBookDialog, PreferencesDialog, SleepTimerDialog, StatsDialog,
@@ -120,6 +121,10 @@ class MainWindow(Adw.ApplicationWindow):
         self.app.emit("book-updated", book.id)
 
     def _open_folder(self, book):
+        if IS_WINDOWS:
+            from ..win.shell import show_in_explorer
+            show_in_explorer(book.path) if book.kind == "file" else os.startfile(book.folder)
+            return
         launcher = Gtk.FileLauncher.new(Gio.File.new_for_path(book.path if book.kind == "file" else book.folder))
         if book.kind == "file":
             launcher.open_containing_folder(self, None, None)
@@ -313,6 +318,25 @@ class MainWindow(Adw.ApplicationWindow):
         surface = self.get_surface()
         if surface is not None:
             surface.connect("notify::state", self._on_toplevel_state)
+            if IS_WINDOWS:
+                self._zoom_check, self._zoomed, self._hwnd = 0, False, None
+                surface.connect("layout", self._on_layout)
+
+    def _on_layout(self, *_a):
+        """Maximised or restored from the taskbar menu: GTK follows, but goes back to the size it asked for
+        itself as soon as a menu opens. So have it ask for the same."""
+        if not self._zoom_check:
+            self._zoom_check = GLib.timeout_add(150, self._sync_zoom)
+
+    def _sync_zoom(self):
+        from ..win.shell import is_zoomed, main_window
+        self._zoom_check = 0
+        self._hwnd = self._hwnd or main_window()
+        zoomed = is_zoomed(self._hwnd) if self._hwnd else None
+        if zoomed is not None and zoomed != self._zoomed:
+            self._zoomed = zoomed
+            self.maximize() if zoomed else self.unmaximize()
+        return False
 
     def _on_toplevel_state(self, *_a):
         # position ticks are skipped while minimized/suspended; catch up when shown again

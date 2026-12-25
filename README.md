@@ -1,6 +1,6 @@
 # Lectern
 
-A calm audiobook player for Linux, built with GTK 4, libadwaita and GStreamer.
+A calm audiobook player for Linux and Windows, built with GTK 4, libadwaita and GStreamer.
 
 ![Library](docs/screenshots/library.png)
 
@@ -51,6 +51,41 @@ Other ways:
   ```
 
   `install.sh` wraps `makepkg -si`, which you can also run directly.
+
+## Windows
+
+> [!NOTE]
+> There is no Windows download yet. It comes with the next release; the steps below are for then.
+
+1. Download `Lectern-<version>-windows-x64.zip` from the
+   [latest release](https://github.com/dork40/lectern/releases/latest).
+2. Right-click it, choose *Extract All*, and put the `Lectern` folder where you like.
+3. Start `Lectern.exe` in it. Nothing else has to be installed.
+
+Windows will warn about an unknown publisher the first time, because the program isn't signed
+(a certificate costs money every year). Get it only from the release page above. If you'd rather
+not run an unsigned program, that is a fair choice.
+
+To update, replace the folder; your library is kept somewhere else (see the FAQ). To uninstall,
+delete the folder.
+
+It is the same app with the same look. What is different on Windows:
+
+| | |
+|---|---|
+| Media keys, volume flyout, lock screen | Work through Windows' own media controls; next/previous move by chapter |
+| Closing the window while a book plays | It goes on playing; click the Lectern icon in the notification area to get the window back |
+| Turning the screen off (<kbd>Ctrl</kbd>+<kbd>B</kbd>) | Screen only, not the keyboard light. Hidden on computers that go to sleep with their screen |
+| AirPlay | Linux only. Chromecast, Roku and DLNA are included |
+| Volume boost | The basic limiter: about +9 dB at most, instead of up to +19 dB |
+| *Open With* | Works; choose `Lectern.exe` yourself once, there is no installer that registers it |
+
+**What has been tested:** every change is tried on GitHub's Windows Server 2025 machines, where the
+finished program plays a made-up library without a sound card: chapters, seeking, speed, bookmarks,
+sleep timer, closing and reopening. Sound from real speakers, casting to real devices, turning a
+real screen off, and Windows 10 or 11 on an ordinary PC have **not** been tested yet. Known limit:
+dragging the window to a screen edge and <kbd>Win</kbd>+<kbd>↑</kbd> did not snap it there; the maximise button and
+a double-click on the title bar work.
 
 ## Privacy & security
 
@@ -148,8 +183,10 @@ Without `swh-plugins` a basic soft limiter is used instead (about +9 dB at most)
 | Library, progress, settings (SQLite) | `~/.local/share/lectern/library.db` |
 | Cover cache | `~/.cache/lectern/covers/` |
 | Logs | `~/.local/state/lectern/lectern.log` |
+| All of it on Windows | `%LOCALAPPDATA%\Lectern` |
 
-**My TV isn't found when casting.** If a firewall blocks port 8765, Lectern notices and offers
+**My TV isn't found when casting.** On Windows, allow Lectern on private networks when Windows
+Firewall asks. On Linux, if a firewall blocks port 8765, Lectern notices and offers
 the fix. For AirPlay, make sure Avahi is running.
 
 **I closed the window but it's still playing.** That's on purpose, so media keys keep working.
@@ -163,6 +200,10 @@ LECTERN_DEBUG=1 python -m lectern   # verbose logging
 python -m pytest                    # tests
 ```
 
+On Windows, use an [MSYS2](https://www.msys2.org) UCRT64 shell with the packages listed in
+[`windows.yml`](.github/workflows/windows.yml); `packaging/windows/build.sh` makes the program folder
+and the zip.
+
 `scripts/make-sample-library.sh <dir>` makes a small synthetic library to try the app with.
 
 ## License
@@ -171,3 +212,6 @@ GPL-3.0-or-later
 
 In short: free to use, change and fork, without any warranty, and at your own risk.
 See the [disclaimer](DISCLAIMER.md).
+
+The Windows download also contains GTK, GStreamer, Python and other libraries; their licences and
+sources are listed in its `licenses` folder.

@@ -114,7 +114,7 @@ class NowPlayingView(Adw.BreakpointBin):
         header.pack_end(details)
         if app.screen.available:
             header.pack_end(Gtk.Button(icon_name="lectern-screen-off-symbolic", action_name="app.screen-off",
-                                       tooltip_text="Turn Off Screen and Keyboard Light (Ctrl+B)"))
+                                       tooltip_text=f"Turn Off {app.screen.what} (Ctrl+B)"))
         self.timer = TimerIndicator(app)
         header.pack_end(self.timer)
         header.pack_end(CastButton(app))

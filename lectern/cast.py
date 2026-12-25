@@ -18,6 +18,7 @@ import re
 import secrets
 import shutil
 import socket
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -120,6 +121,12 @@ def transcode_mp3(path, start, rate, effects, write, stop_event=None):
         pipe.set_state(Gst.State.NULL)
 
 
+class _HTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    # On Windows "reuse" means sharing the port with whoever has it, not taking over a closed one.
+    allow_reuse_address = sys.platform != "win32"
+
+
 class MediaServer:
     """Serves registered files only, with byte-range support (Chromecasts seek with ranges),
     plus live MP3 streams for devices that need them (``stream_url``)."""
@@ -186,7 +193,7 @@ class MediaServer:
                                 break
                             self.wfile.write(chunk)
                             remaining -= len(chunk)
-                except (BrokenPipeError, ConnectionResetError):
+                except ConnectionError:
                     pass  # the device closed the connection (normal when seeking)
 
             def _stream(self, spec, head):
@@ -204,7 +211,7 @@ class MediaServer:
                     return
                 try:
                     transcode_mp3(path, start, rate, effects, self.wfile.write)
-                except (BrokenPipeError, ConnectionResetError):
+                except ConnectionError:
                     pass
                 except OSError as e:
                     log.warning("stream failed: %s", e)
@@ -222,11 +229,10 @@ class MediaServer:
             return
         want = self.httpd.server_address[1] if self.httpd else self._port
         try:
-            httpd = ThreadingHTTPServer((host_ip, want), self._handler)
+            httpd = _HTTPServer((host_ip, want), self._handler)
         except OSError:
             log.warning("port %d busy; using a random port (a firewall rule for %d won't apply)", want, want)
-            httpd = ThreadingHTTPServer((host_ip, 0), self._handler)
-        httpd.daemon_threads = True
+            httpd = _HTTPServer((host_ip, 0), self._handler)
         old, self.httpd, self.host = self.httpd, httpd, host_ip
         self.port = httpd.server_address[1]
         threading.Thread(target=httpd.serve_forever, daemon=True, name="cast-http").start()
@@ -492,7 +498,7 @@ class CastManager(GObject.Object):
     def airplay_available(self):
         try:
             from .airplay import find_owntone
-        except ImportError:   # no cryptography (e.g. the Flatpak, which has no OwnTone either)
+        except ImportError:   # no cryptography (e.g. the Flatpak, which has no OwnTone either); Windows
             return False
         return find_owntone() is not None
 
@@ -570,9 +576,12 @@ class CastManager(GObject.Object):
                                                 device.extra["avtransport"], device.extra.get("rendering"))
             GLib.idle_add(lambda: (self.emit("connected", session), False)[1])
         except Exception as e:  # noqa: BLE001
-            from .airplay import PairingError
+            shown = (OSError,)
+            if device.kind == "airplay":
+                from .airplay import PairingError       # not importable where AirPlay isn't available
+                shown = (PairingError, OSError)
             log.warning("cannot connect to %s: %s", name, e)
-            msg = f"{name}: {e}" if isinstance(e, (PairingError, OSError)) else f"Couldn't connect to {name}"
+            msg = f"{name}: {e}" if isinstance(e, shown) else f"Couldn't connect to {name}"
             GLib.idle_add(lambda: (self.emit("failed", msg), False)[1])
 
     def firewall_hint(self, host_ip=None):

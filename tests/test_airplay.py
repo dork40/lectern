@@ -6,7 +6,8 @@ import threading
 
 import pytest
 
-from lectern import airplay
+pytest.importorskip("fcntl", reason="AirPlay goes through OwnTone, which is Linux only")
+from lectern import airplay  # noqa: E402
 
 
 def test_tlv_roundtrip_with_fragmentation():

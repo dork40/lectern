@@ -4,6 +4,7 @@ from pathlib import Path
 
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
 
+from ..paths import display
 from ..util import format_duration, natural_key
 from .cover import CoverImage
 from .nowplaying import on_screen
@@ -346,7 +347,7 @@ class LibraryPage(Adw.NavigationPage):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, halign=Gtk.Align.CENTER)
         default = Path.home() / "Audiobooks"
         if default.is_dir():
-            use = Gtk.Button(label="Use ~/Audiobooks", css_classes=["pill", "suggested-action"])
+            use = Gtk.Button(label=f"Use {display(default)}", css_classes=["pill", "suggested-action"])
             use.connect("clicked", lambda *_: self.app.add_folder(default))
             box.append(use)
             choose = Gtk.Button(label="Choose Another Folder…", css_classes=["pill"])
@@ -376,6 +377,13 @@ class LibraryPage(Adw.NavigationPage):
         live |= {("grid", size) + k[2:] for k in live for size in TILE_SIZES}
         self._cache = {k: w for k, w in self._cache.items() if k in live}
         self.rebuild()
+
+    def _keep_focus(self):
+        """The "Use this folder" button is gone once books appear. Without a new place the focus goes to the
+        next message, and a message with the focus never goes away."""
+        focus = self.window.get_focus()
+        if focus is not None and not focus.get_mapped() and focus.is_ancestor(self.stack):
+            self.scroller.child_focus(Gtk.DirectionType.TAB_FORWARD)
 
     def _set_wide(self, wide):
         if wide != self.wide:
@@ -427,8 +435,7 @@ class LibraryPage(Adw.NavigationPage):
             if folders and self.app.scanner.running:
                 self.stack.set_visible_child_name("loading")
             elif folders:
-                home = str(Path.home())
-                where = ", ".join(f.replace(home, "~", 1) for f in folders)
+                where = ", ".join(display(f) for f in folders)
                 self.nobooks.set_description(
                     f"Put .m4b, .mp3, .opus, .flac or .ogg books (or folders of them) into {where}. "
                     "Lectern adds them automatically.")
@@ -457,6 +464,7 @@ class LibraryPage(Adw.NavigationPage):
             section.append(self._build_books(books))
             # the list view is clamped; keep its headers aligned with it
             self.content.append(Adw.Clamp(maximum_size=1000, child=section) if self.view == "list" else section)
+        self._keep_focus()
 
     def _grouped(self, books):
         if self.group == "none":

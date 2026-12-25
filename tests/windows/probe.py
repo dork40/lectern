@@ -39,10 +39,26 @@ def button():
     ox, oy, w, h = rect(win); click(win, w // 2 - 85, 51)
 def restore():
     user32.ShowWindow(wt.HWND(win), 9); time.sleep(1)
-for label, how in (("button", button), ("winup", winup), ("showwindow", lambda: user32.ShowWindow(wt.HWND(win), 3))):
-    shutil.rmtree(DATA, ignore_errors=True)
+def winup2():
+    for vk, ext, up in ((0x5B,1,0),(0x26,1,0),(0x26,1,2),(0x5B,1,2)):
+        user32.keybd_event(vk, user32.MapVirtualKeyW(vk, 0) or 0x5B, ext | up, 0); time.sleep(.08)
+def sysmax():
+    user32.PostMessageW(wt.HWND(win), 0x112, 0xF030, 0)
+def dbl():
+    ox, oy, w, h = rect(win)
+    user32.SetCursorPos(ox + w // 2 - 200, oy + 51); time.sleep(.2)
+    for _ in range(2):
+        user32.mouse_event(2,0,0,0,0); time.sleep(.03); user32.mouse_event(4,0,0,0,0); time.sleep(.08)
+def drag():
+    ox, oy, w, h = rect(win); x = ox + w // 2 - 200
+    user32.SetCursorPos(x, oy + 51); time.sleep(.2); user32.mouse_event(2,0,0,0,0); time.sleep(.1)
+    for y in range(oy + 51, -1, -6):
+        user32.SetCursorPos(x, max(y, 0)); time.sleep(.015)
+    time.sleep(.5); user32.mouse_event(4,0,0,0,0)
+for label, how in (("winup", winup2), ("sysmax", sysmax), ("doubleclick", dbl), ("dragtop", drag)):
     app = start(BOOKS / "Mara Ellison/The Quiet Orbit.m4b")
     win = wait(lambda: windows(app.pid), 60, 0.05)[0]
     time.sleep(4)
     go(label, how)
     subprocess.run(["taskkill", "/F", "/PID", str(app.pid)], capture_output=True); app.wait(20)
+    shutil.rmtree(DATA, ignore_errors=True)

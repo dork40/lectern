@@ -216,6 +216,7 @@ def main():
     win = wait(lambda: windows(app.pid), 60, 0.05)[0]
     print(f"     second start: window after {time.monotonic() - t:.1f} s")
     user32.SetForegroundWindow(wt.HWND(win))
+    user32.ShowWindow(wt.HWND(win), 3)  # SW_MAXIMIZE: show all controls without scrolling
     time.sleep(1.5)
     click(win, 0, int(os.environ.get("USE_BUTTON_Y", "531")))
     books = wait(lambda: len(sql("SELECT 1 FROM books")) >= 7 and sql("SELECT title, author, kind, duration, chapters, cover_path FROM books"), 30)
@@ -262,9 +263,9 @@ def main():
     check("bookmark", marks and marks[0][0] > 60, marks)
     shot("4-bookmark", win)
     time.sleep(12)     # the messages about new books and the bookmark cover the buttons
-    click(win, -84, 741)
+    click(win, -84, -100)  # speed button: 100px from the bottom, works with any window size
     shot("5-speed-menu", win)
-    click(win, *json.loads(os.environ.get("SPEED_2X", "[0, 600]")))
+    click(win, *json.loads(os.environ.get("SPEED_2X", "[60, -220]")))  # 2x preset in the popover above
     rate = wait(lambda: sql("SELECT rate FROM books WHERE title='The Quiet Orbit'")[0][0], 5)
     check("speed changed in the menu", rate and rate != 1.0, rate)
     shot("6-speed-set", win)

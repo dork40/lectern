@@ -351,8 +351,16 @@ class Application(Adw.Application):
                 key = f"{book.id}|{book.title}|{book.author}"
                 if not book.cover_path and time.time() - misses.get(key, 0) > 7 * 86400:
                     self.fetcher.enqueue(book.id, book.path, book.title, book.author)
-        if self.player.book and not self.db.get_book(self.player.book.id):
-            self.player.unload()
+        playing = self.player.book
+        if playing:
+            fresh = self.db.get_book(playing.id)
+            if fresh is None:
+                self.player.unload()
+            elif fresh.path != playing.path:
+                # moved while loaded: the open file plays on, the next one is looked up in the new place
+                playing.path, playing.kind, playing.tracks = fresh.path, fresh.kind, fresh.tracks
+                playing.cover_path = fresh.cover_path
+                self.player.emit("book-changed")
         self.emit("library-changed")
         n = len(stats["added"])
         if n:

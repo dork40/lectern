@@ -435,18 +435,16 @@ class Scanner(GObject.Object):
             load_album_cache()
             roots = self.db.folders()
             # books opened directly ("Open With") have no library root; drop them once their files go
-            missing = [i for path, (i, _) in self.db.known_books(OPENED_ROOT).items()
-                       if not os.path.exists(path.split("::")[0])]
-            if missing:
-                self.db.delete_books(missing)
-                stats["removed"] += len(missing)
+            gone = {i for path, (i, _) in self.db.known_books(OPENED_ROOT).items()
+                    if not os.path.exists(path.split("::")[0])}
             for stale in set(self.db.roots()) - set(roots) - {OPENED_ROOT}:
                 ids = [i for i, _ in self.db.known_books(stale).values()]
                 self.db.delete_books(ids)
                 stats["removed"] += len(ids)
             self._seen = set()
             for root in roots:
-                self._scan_root(root, full, stats)
+                gone |= self._scan_root(root, full, stats)
+            self._settle_gone(gone, stats)
             save_album_cache(keep=self._seen)
         except Exception:  # noqa: BLE001
             log.exception("library scan failed")
@@ -454,9 +452,10 @@ class Scanner(GObject.Object):
         GLib.idle_add(self._done, stats)
 
     def _scan_root(self, root, full, stats):
+        """Import new and changed books; returns the ids of books that are no longer there."""
         if not os.path.isdir(root):
             log.warning("library folder %s is not available; keeping its books", root)
-            return
+            return set()
         candidates = discover(root)
         seen = getattr(self, "_seen", None)
         if seen is not None:
@@ -465,7 +464,6 @@ class Scanner(GObject.Object):
         known = self.db.known_books(root)
         found = set()
         total = len(candidates)
-        new_ids = {}
         todo = []
         for n, c in enumerate(candidates, 1):
             found.add(c.path)
@@ -485,7 +483,6 @@ class Scanner(GObject.Object):
                 if old:
                     stats["updated"] += 1
                 else:
-                    new_ids[data["fingerprint"]] = book_id
                     stats["added"].append(book_id)
             except Exception:  # noqa: BLE001
                 log.exception("failed to import %s", c.path)
@@ -493,19 +490,29 @@ class Scanner(GObject.Object):
             self._progress(n, total)
 
         _info_cache.clear()     # only reuse reads within one scan
-        gone = {path: i for path, (i, _) in known.items() if path not in found}
-        if gone:
-            fps = self.db.fingerprints(list(gone.values()))
-            for old_id in gone.values():
-                new_id = new_ids.get(fps.get(old_id))
-                if new_id:
-                    log.info("book %s moved; keeping its progress", old_id)
-                    self.db.adopt(old_id, new_id)
-                    stats["added"].remove(new_id)
-                    stats["updated"] += 1
-                else:
-                    self.db.delete_books([old_id])
-                    stats["removed"] += 1
+        return {i for path, (i, _) in known.items() if path not in found}
+
+    def _settle_gone(self, gone, stats):
+        """Books whose files are no longer where they were: moved, or really deleted. Decided after
+        every folder has been scanned, because a book may have moved from one to another."""
+        if not gone:
+            return
+        # the same audio in another place, not listened to or edited there yet
+        places = {fp: [i for i in ids if i not in gone] for fp, ids in self.db.untouched().items()}
+        fingerprints, deleted = self.db.fingerprints(list(gone)), []
+        for old_id in sorted(gone):
+            new_ids = places.get(fingerprints.get(old_id))
+            if not new_ids:
+                deleted.append(old_id)
+                continue
+            new_id = new_ids.pop()
+            log.info("book %s moved; keeping its progress", old_id)
+            self.db.adopt(old_id, new_id)
+            if new_id in stats["added"]:
+                stats["added"].remove(new_id)
+            stats["updated"] += 1
+        self.db.delete_books(deleted)
+        stats["removed"] += len(deleted)
 
     def _done(self, stats):
         log.info("scan finished: %d added, %d updated, %d removed",

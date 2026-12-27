@@ -211,27 +211,42 @@ class Database:
             self._conn.commit()
             return book_id
 
-    def adopt(self, old_id, new_id):
-        """A book moved on disk: carry progress, edits, audio and cover over to its new row."""
-        with self._lock:
-            old = self._conn.execute("SELECT * FROM books WHERE id=?", (old_id,)).fetchone()
-            if old is None:
-                return
-            self._conn.execute("UPDATE books SET overrides=?, audio=?, added=? WHERE id=?",
-                               (old["overrides"], old["audio"], old["added"], new_id))
-            if old["cover_source"] in USER_COVER_SOURCES:
-                self._conn.execute("UPDATE books SET cover_path=?, cover_source=? WHERE id=?",
-                                   (old["cover_path"], old["cover_source"], new_id))
-            self._conn.execute("DELETE FROM progress WHERE book_id=?", (new_id,))
-            self._conn.execute("UPDATE progress SET book_id=? WHERE book_id=?", (new_id, old_id))
-            self._conn.execute("DELETE FROM books WHERE id=?", (old_id,))
-            self._conn.commit()
+    def untouched(self):
+        """{fingerprint: [ids]} of the books nobody has listened to or edited yet, newest last."""
+        out = {}
+        for r in self._query(
+                "SELECT b.id, b.fingerprint FROM books b LEFT JOIN progress p ON p.book_id = b.id "
+                "WHERE COALESCE(p.position, 0) = 0 AND COALESCE(p.last_played, 0) = 0 "
+                "AND COALESCE(p.finished, 0) = 0 AND COALESCE(b.overrides, '{}') = '{}' "
+                "AND NOT EXISTS(SELECT 1 FROM bookmarks m WHERE m.book_id = b.id) ORDER BY b.id"):
+            out.setdefault(r["fingerprint"], []).append(r["id"])
+        return out
 
     def fingerprints(self, ids):
         if not ids:
             return {}
         q = ",".join("?" * len(ids))
         return {r["id"]: r["fingerprint"] for r in self._query(f"SELECT id, fingerprint FROM books WHERE id IN ({q})", tuple(ids))}
+
+    # what a scan finds out about a book; the rest of the row belongs to the listener
+    _SCANNED = ("path", "root", "kind", "title", "author", "narrator", "series", "series_index", "year",
+                "duration", "tracks", "chapters", "signature", "fingerprint")
+
+    def adopt(self, old_id, new_id):
+        """A book moved on disk: its old row takes over the new place, so everything that hangs on
+        the id stays (progress, bookmarks, speed, edits, statistics, "last book")."""
+        with self._lock:
+            new = self._conn.execute("SELECT * FROM books WHERE id=?", (new_id,)).fetchone()
+            old = self._conn.execute("SELECT cover_source FROM books WHERE id=?", (old_id,)).fetchone()
+            if new is None or old is None:
+                return
+            cols = self._SCANNED
+            if old["cover_source"] not in USER_COVER_SOURCES:
+                cols += ("cover_path", "cover_source")
+            self._conn.execute("DELETE FROM books WHERE id=?", (new_id,))
+            self._conn.execute(f"UPDATE books SET {', '.join(f'{c}=?' for c in cols)} WHERE id=?",
+                               (*(new[c] for c in cols), old_id))
+            self._conn.commit()
 
     def delete_books(self, ids):
         with self._lock:

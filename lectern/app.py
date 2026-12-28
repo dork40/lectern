@@ -366,7 +366,11 @@ class Application(Adw.Application):
             elif fresh.tracks == playing.tracks and fresh.chapters != playing.chapters:
                 # a chapters file was added, changed or removed: same audio, other chapters
                 playing.chapters = fresh.chapters
+                playing.cover_path = fresh.cover_path
                 self.sleep.chapters_replaced()
+                self.player.emit("book-changed")
+            elif fresh.cover_path != playing.cover_path:
+                playing.cover_path = fresh.cover_path
                 self.player.emit("book-changed")
         self.emit("library-changed")
         n = len(stats["added"])

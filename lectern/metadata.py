@@ -451,32 +451,41 @@ def _cover_of(f, path):
     return None
 
 
-def find_local_cover(directory, stem=None, exclusive=True):
+def images_in(directory, names=None):
+    """The images in a folder as {lowercase name without ending: path}. ``names`` are its files, if
+    they are known already."""
+    try:
+        # the ending first, by name: a folder may hold thousands of books
+        return {p.stem.casefold(): p for n in (os.listdir(directory) if names is None else names)
+                if os.path.splitext(n)[1].lower() in IMAGE_EXTS and (p := Path(directory, n)).is_file()}
+    except OSError:
+        return {}
+
+
+def find_local_cover(directory, stem=None, exclusive=True, images=None):
     """Find a cover image next to the audio.
 
     ``exclusive`` means the folder belongs to a single book, so any image in it
     may be used; otherwise only images named after the book (``stem``) or a
-    conventional cover name are accepted.
+    conventional cover name are accepted. ``images`` is the folder's images_in.
     """
-    try:
-        # the ending first, by name: this runs once per book, and a folder may hold thousands
-        images = [p for n in os.listdir(directory) if os.path.splitext(n)[1].lower() in IMAGE_EXTS
-                  and (p := Path(directory, n)).is_file()]
-    except OSError:
-        return None
+    if images is None:
+        images = images_in(directory)
     if not images:
         return None
-    by_stem = {p.stem.casefold(): p for p in images}
-    if stem and stem.casefold() in by_stem:
-        return str(by_stem[stem.casefold()])
+    if stem and stem.casefold() in images:
+        return str(images[stem.casefold()])
     if exclusive:
         for name in COVER_NAMES:
-            if name in by_stem:
-                return str(by_stem[name])
-        for p in sorted(images, key=lambda p: natural_key(p.name)):
+            if name in images:
+                return str(images[name])
+        for p in sorted(images.values(), key=lambda p: natural_key(p.name)):
             if any(n in p.stem.casefold() for n in COVER_NAMES):
                 return str(p)
-        return str(max(images, key=lambda p: p.stat().st_size))
+        try:
+            return str(max(images.values(), key=lambda p: p.stat().st_size))
+        except OSError:      # gone since the folder was listed
+            return None
     return None
 
 

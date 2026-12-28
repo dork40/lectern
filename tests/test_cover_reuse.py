@@ -42,7 +42,7 @@ def test_find_cover_does_not_reopen(tmp_path, monkeypatch):
     monkeypatch.setattr(metadata, "extract_cover", lambda p: pytest.fail("reopened file"))
     monkeypatch.setattr(scanner, "cover_cache_path", lambda key, ext: str(tmp_path / "c" / ("x" + ext)))
 
-    c = type("C", (), {"kind": "file", "path": path, "files": [path], "exclusive_dir": False})
+    c = scanner.Candidate(path, "file", [path], exclusive_dir=False)
     out = scanner._find_cover(c, infos)
     assert out["cover_source"] == "embedded"
     assert open(out["cover_path"], "rb").read() == b"\x89PNG fake"

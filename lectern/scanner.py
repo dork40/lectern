@@ -14,6 +14,7 @@ from gi.repository import Gio, GLib, GObject
 
 from . import metadata
 from .const import AUDIO_EXTS, CACHE_DIR, COVER_CACHE
+from .db import REMOVED_ROOT
 from .models import Chapter, Track
 from .util import natural_key
 
@@ -234,6 +235,39 @@ def fingerprint(files):
     return hashlib.sha1(",".join(map(str, sizes)).encode()).hexdigest()
 
 
+def folder_id(path):
+    """[inode, creation time in ns] of a folder: stays when it is renamed, differs for a copy, another
+    drive or the empty folder a drive is mounted on. The time is 0 where it isn't recorded."""
+    try:
+        inode = os.stat(path).st_ino
+        info = Gio.File.new_for_path(path).query_info("time::created,time::created-usec,time::created-nsec",
+                                                      Gio.FileQueryInfoFlags.NONE, None)
+    except (OSError, GLib.Error):
+        return None
+    created = info.get_attribute_uint64("time::created") * 10**9
+    nsec = info.get_attribute_uint32("time::created-nsec") or info.get_attribute_uint32("time::created-usec") * 1000
+    return [inode, created + nsec]
+
+
+def _readable(folder):
+    try:
+        with os.scandir(folder):
+            return True
+    except OSError as e:
+        log.warning("cannot read library folder %s: %s", folder, e)
+        return False
+
+
+def _same_ending(a, b):
+    """How many of the last path components are equal."""
+    n = 0
+    for x, y in zip(reversed(a.split("/")), reversed(b.split("/"))):
+        if x != y:
+            break
+        n += 1
+    return n
+
+
 def cover_cache_path(book_path, ext=".jpg"):
     return str(COVER_CACHE / (hashlib.sha1(book_path.encode()).hexdigest() + ext))
 
@@ -419,6 +453,7 @@ class Scanner(GObject.Object):
         self.db = db
         self._thread = None
         self._again = False
+        self._folder_ids = {}
 
     @property
     def running(self):
@@ -450,13 +485,15 @@ class Scanner(GObject.Object):
             gone = {i for path, (i, _) in self.db.known_books(OPENED_ROOT).items()
                     if not os.path.exists(path.split("::")[0])}
             for stale in set(self.db.roots()) - set(roots) - {OPENED_ROOT}:
-                ids = [i for i, _ in self.db.known_books(stale).values()]
-                self.db.delete_books(ids)
-                stats["removed"] += len(ids)
+                stats["removed"] += self.db.hide_books(stale)
             self._seen = set()
+            ids = self.db.get_setting("folder_ids") or {}
+            self._folder_ids = {r: i for r, i in ids.items() if r in roots}
             for root in roots:
                 gone |= self._scan_root(root, full, stats)
-            self._settle_gone(gone, stats)
+            if self._folder_ids != ids:
+                self.db.set_setting("folder_ids", self._folder_ids)
+            self._settle_gone(gone, self._renamed(roots), stats)
             save_album_cache(keep=self._seen)
         except Exception:  # noqa: BLE001
             log.exception("library scan failed")
@@ -469,11 +506,17 @@ class Scanner(GObject.Object):
             log.warning("library folder %s is not available; keeping its books", root)
             return set()
         candidates = discover(root)
+        known = self.db.known_books(root)
+        if candidates:
+            self._folder_ids[root] = folder_id(root)
+        elif known and not (_readable(root) and self._folder_ids.get(root) == folder_id(root)):
+            # an unreadable network folder, or the empty folder a drive is usually mounted on
+            log.warning("library folder %s is empty and not the one seen before; keeping its books", root)
+            return set()
         seen = getattr(self, "_seen", None)
         if seen is not None:
             for c in candidates:
                 seen.update(c.files)
-        known = self.db.known_books(root)
         found = set()
         total = len(candidates)
         todo = []
@@ -504,20 +547,35 @@ class Scanner(GObject.Object):
         _info_cache.clear()     # only reuse reads within one scan
         return {i for path, (i, _) in known.items() if path not in found}
 
-    def _settle_gone(self, gone, stats):
+    def _renamed(self, roots):
+        """Ids of the books in library folders that are now another library folder. A folder that is
+        only missing (a drive that isn't plugged in) is not one of them, even if there is a copy."""
+        there = [i for r, i in self._folder_ids.items() if i and i[1] and os.path.isdir(r)]
+        return {book_id for r in roots if self._folder_ids.get(r) in there and not os.path.isdir(r)
+                for book_id, _ in self.db.known_books(r).values()}
+
+    def _settle_gone(self, gone, renamed, stats):
         """Books whose files are no longer where they were: moved, or really deleted. Decided after
-        every folder has been scanned, because a book may have moved from one to another."""
-        if not gone:
+        every folder has been scanned, because a book may have moved from one to another. Books of
+        renamed and removed library folders are looked for as well, but never deleted here."""
+        waiting = renamed | {i for i, _ in self.db.known_books(REMOVED_ROOT).values()}
+        if not gone and not waiting:
             return
         # the same audio in another place, not listened to or edited there yet
-        places = {fp: [i for i in ids if i not in gone] for fp, ids in self.db.untouched().items()}
-        fingerprints, deleted = self.db.fingerprints(list(gone)), []
-        for old_id in sorted(gone):
-            new_ids = places.get(fingerprints.get(old_id))
-            if not new_ids:
-                deleted.append(old_id)
+        away = gone | waiting
+        places = {fp: {i: p for i, p in found.items() if i not in away}
+                  for fp, found in self.db.untouched().items()}
+        books, deleted = self.db.fingerprints(), []
+        for old_id in [i for i in books if i in gone] + [i for i in books if i in waiting - gone]:
+            path, fp = books[old_id]
+            new = places.get(fp)
+            if not new:
+                if old_id in gone:
+                    deleted.append(old_id)
                 continue
-            new_id = new_ids.pop()
+            # of several copies the one that is called the same
+            new_id = max(new, key=lambda i: (_same_ending(path, new[i]), i))
+            del new[new_id]
             log.info("book %s moved; keeping its progress", old_id)
             self.db.adopt(old_id, new_id)
             if new_id in stats["added"]:

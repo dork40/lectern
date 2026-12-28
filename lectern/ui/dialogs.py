@@ -515,7 +515,8 @@ class PreferencesDialog(Adw.PreferencesDialog):
 
     def _remove(self, path):
         alert = Adw.AlertDialog(heading="Remove Folder?",
-                                body="Its books disappear from the library. Your files are not touched.")
+                                body="Its books disappear from the library. Your files are not touched, and your "
+                                     "place in the books comes back if you add them again.")
         alert.add_response("cancel", "Cancel")
         alert.add_response("remove", "Remove")
         alert.set_response_appearance("remove", Adw.ResponseAppearance.DESTRUCTIVE)

@@ -50,6 +50,9 @@ CREATE TABLE IF NOT EXISTS folders(path TEXT PRIMARY KEY);
 EDITABLE = ("title", "author", "narrator", "series", "series_index", "year")
 # Covers chosen by the user survive rescans; scanned ones may be refreshed.
 USER_COVER_SOURCES = ("online", "user")
+# Root of books whose library folder was removed. They are not shown; the scanner gives them back
+# with everything the listener left in them when the same files turn up again.
+REMOVED_ROOT = "(removed)"
 
 DEFAULT_SETTINGS = {
     "skip_back": 60,
@@ -143,7 +146,26 @@ class Database:
 
     def remove_folder(self, path):
         self._exec("DELETE FROM folders WHERE path=?", (str(path),))
-        self._exec("DELETE FROM books WHERE root=?", (str(path),))
+        self.hide_books(path)
+
+    # Listened to, edited or set up in some way (b = books, p = progress)
+    _TOUCHED = ("(COALESCE(p.position, 0) != 0 OR COALESCE(p.last_played, 0) != 0 OR COALESCE(p.finished, 0) != 0 "
+                "OR COALESCE(b.overrides, '{}') != '{}' "
+                "OR EXISTS(SELECT 1 FROM bookmarks m WHERE m.book_id = b.id))")
+
+    def hide_books(self, root):
+        """Take the books of ``root`` out of the library. Those with a place, bookmarks or anything
+        else from the listener are kept out of sight. Returns how many books went."""
+        with self._lock:
+            n = self._conn.execute("SELECT COUNT(*) FROM books WHERE root=?", (str(root),)).fetchone()[0]
+            self._conn.execute(
+                "UPDATE books SET root=? WHERE id IN (SELECT b.id FROM books b LEFT JOIN progress p ON p.book_id = b.id "
+                f"WHERE b.root=? AND ({self._TOUCHED} OR b.rate IS NOT NULL OR b.audio IS NOT NULL "
+                "OR COALESCE(b.cover_source, '') = 'user' "
+                "OR EXISTS(SELECT 1 FROM listening l WHERE l.book_id = b.id)))", (REMOVED_ROOT, str(root)))
+            self._conn.execute("DELETE FROM books WHERE root=?", (str(root),))
+            self._conn.commit()
+            return n
 
     # ----------------------------------------------------------------- books
     def _row_to_book(self, r):
@@ -162,13 +184,13 @@ class Database:
             overrides=overrides, **fields)
 
     _SELECT = ("SELECT b.*, p.position, p.last_played, p.finished FROM books b "
-               "LEFT JOIN progress p ON p.book_id = b.id")
+               f"LEFT JOIN progress p ON p.book_id = b.id WHERE b.root IS NOT '{REMOVED_ROOT}'")
 
     def all_books(self):
         return [self._row_to_book(r) for r in self._query(self._SELECT)]
 
     def get_book(self, book_id):
-        rows = self._query(self._SELECT + " WHERE b.id=?", (book_id,))
+        rows = self._query(self._SELECT + " AND b.id=?", (book_id,))
         return self._row_to_book(rows[0]) if rows else None
 
     def known_books(self, root):
@@ -177,7 +199,9 @@ class Database:
                 for r in self._query("SELECT id, path, signature FROM books WHERE root=?", (str(root),))}
 
     def roots(self):
-        return [r["root"] for r in self._query("SELECT DISTINCT root FROM books")]
+        """Where the books in the library come from."""
+        return [r["root"] for r in self._query("SELECT DISTINCT root FROM books WHERE root IS NOT ?",
+                                               (REMOVED_ROOT,))]
 
     def upsert_book(self, data):
         """Insert or update a scanned book. Returns its id.
@@ -212,21 +236,19 @@ class Database:
             return book_id
 
     def untouched(self):
-        """{fingerprint: [ids]} of the books nobody has listened to or edited yet, newest last."""
+        """{fingerprint: {id: path}} of the books nobody has listened to or edited yet, oldest first."""
         out = {}
         for r in self._query(
-                "SELECT b.id, b.fingerprint FROM books b LEFT JOIN progress p ON p.book_id = b.id "
-                "WHERE COALESCE(p.position, 0) = 0 AND COALESCE(p.last_played, 0) = 0 "
-                "AND COALESCE(p.finished, 0) = 0 AND COALESCE(b.overrides, '{}') = '{}' "
-                "AND NOT EXISTS(SELECT 1 FROM bookmarks m WHERE m.book_id = b.id) ORDER BY b.id"):
-            out.setdefault(r["fingerprint"], []).append(r["id"])
+                "SELECT b.id, b.path, b.fingerprint FROM books b LEFT JOIN progress p ON p.book_id = b.id "
+                f"WHERE b.root IS NOT ? AND NOT {self._TOUCHED} ORDER BY b.id", (REMOVED_ROOT,)):
+            out.setdefault(r["fingerprint"], {})[r["id"]] = r["path"]
         return out
 
-    def fingerprints(self, ids):
-        if not ids:
-            return {}
-        q = ",".join("?" * len(ids))
-        return {r["id"]: r["fingerprint"] for r in self._query(f"SELECT id, fingerprint FROM books WHERE id IN ({q})", tuple(ids))}
+    def fingerprints(self):
+        """{id: (path, fingerprint)} of all books, last listened to first."""
+        return {r["id"]: (r["path"], r["fingerprint"]) for r in self._query(
+            "SELECT b.id, b.path, b.fingerprint FROM books b LEFT JOIN progress p ON p.book_id = b.id "
+            "ORDER BY COALESCE(p.last_played, 0) DESC, b.id")}
 
     # what a scan finds out about a book; the rest of the row belongs to the listener
     _SCANNED = ("path", "root", "kind", "title", "author", "narrator", "series", "series_index", "year",
@@ -306,11 +328,12 @@ class Database:
     def listening_by_book(self, limit=5):
         return [(r["book_id"], r["title"], r["s"]) for r in self._query(
             "SELECT l.book_id, COALESCE(b.title, 'Removed book') AS title, SUM(l.seconds) AS s "
-            "FROM listening l LEFT JOIN books b ON b.id = l.book_id "
+            f"FROM listening l LEFT JOIN books b ON b.id = l.book_id AND b.root IS NOT '{REMOVED_ROOT}' "
             "GROUP BY l.book_id HAVING s >= 60 ORDER BY s DESC LIMIT ?", (limit,))]
 
     def finished_count(self):
-        return self._query("SELECT COUNT(*) AS n FROM progress WHERE finished=1")[0]["n"]
+        return self._query("SELECT COUNT(*) AS n FROM progress p JOIN books b ON b.id = p.book_id "
+                           "WHERE p.finished=1 AND b.root IS NOT ?", (REMOVED_ROOT,))[0]["n"]
 
     # -------------------------------------------------------------- progress
     def set_last_played(self, book_id, when):

@@ -50,8 +50,8 @@ CREATE TABLE IF NOT EXISTS folders(path TEXT PRIMARY KEY);
 EDITABLE = ("title", "author", "narrator", "series", "series_index", "year")
 # Covers chosen by the user survive rescans; scanned ones may be refreshed.
 USER_COVER_SOURCES = ("online", "user")
-# Root of books whose library folder was removed. They are not shown; the scanner gives them back
-# with everything the listener left in them when the same files turn up again.
+# Root of books whose files are gone or whose library folder was removed. They are not shown; the
+# scanner gives them back with everything the listener left in them when the files turn up again.
 REMOVED_ROOT = "(removed)"
 
 DEFAULT_SETTINGS = {
@@ -294,11 +294,6 @@ class Database:
             self._conn.execute("DELETE FROM books WHERE id=?", (new_id,))
             self._conn.execute(f"UPDATE books SET {', '.join(f'{c}=?' for c in cols)} WHERE id=?",
                                (*(new[c] for c in cols), old_id))
-            self._conn.commit()
-
-    def delete_books(self, ids):
-        with self._lock:
-            self._conn.executemany("DELETE FROM books WHERE id=?", [(i,) for i in ids])
             self._conn.commit()
 
     def set_cover(self, book_id, path, source):

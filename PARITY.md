@@ -39,7 +39,7 @@ Android does.
 | F4 | A database that can't be read is reported and left alone | new, asked for by dorki | done | `unreadable_library_is_reported_and_left_alone`, `a_file_that_is_no_library_is_left_alone`, `an_unreadable_setting_is_kept_beside_the_new_one`, `unreadable_books_stay_as_they_are` |
 | F5 | `$XDG_CACHE_HOME/lectern/albums.json`: album tags of loose files | scanner.py | done | `compare.py settings` (nothing to do after the other version), `a_failed_write_leaves_the_old_file` |
 | F6 | `$XDG_CACHE_HOME/lectern/covers/<sha1>.jpg\|png` covers from inside audio files | scanner.py _find_cover | done | `compare.py library` compares every image, `test_embedded_cover_comes_back` |
-| F7 | `$XDG_CACHE_HOME/lectern/covers/<sha1>-<time>.jpg\|png\|webp` chosen and downloaded covers | covers.py save_to_cache | partial | chosen ones: `a_chosen_cover_replaces_the_one_before`, `details_and_cover`; nothing is downloaded yet |
+| F7 | `$XDG_CACHE_HOME/lectern/covers/<sha1>-<time>.jpg\|png\|webp` chosen and downloaded covers | covers.py save_to_cache | done | `missing_covers_are_fetched`, `a_chosen_cover_replaces_the_one_before`, `details_and_cover` |
 | F8 | `$XDG_CACHE_HOME/lectern/thumbs/<sha1>.png` | ui/cover.py _thumbnail | partial | same names and format in the code; not compared by a test |
 | F9 | `$XDG_STATE_HOME/lectern/jumps.log` | jumps.py write_log | done | `log_stays_small` |
 | F10 | `$XDG_DATA_HOME/lectern/airplay-pairings.json`, `owntone/` | airplay.py | missing | |
@@ -54,7 +54,7 @@ Android does.
 | S3 | sleep_fade on, sleep_fade_seconds 30, sleep_rewind_seconds 30, sleep_rewind_whole off | sleeptimer.py | done | `sleep_timer_ends_with_pause_and_rewind`, `fades_smoothly`, `where_it_stops` |
 | S4 | sleep_screen_off off, sleep_end_screen_off off | dialogs.py | partial | switches are there; not tried on a real screen |
 | S5 | sleep_last {duration, 30 min} | dialogs.py | done | `settings_from_the_dialogs` |
-| S6 | cover_auto_fetch on, cover_auto_pick on, cover_embed off, cover_misses | app.py, dialogs.py | missing | |
+| S6 | cover_auto_fetch on, cover_auto_pick on, cover_embed off, cover_misses | app.py, dialogs.py | done | `missing_covers_are_fetched`, `find_cover_and_embed_it` |
 | S7 | audio_global {boost, voice_clarity, night_mode, pitch, bass, treble, eq, eq_on}; the same per book | audiofx.py | done | `speed_and_effects_per_book`, `settings_come_back_with_unknown_keys` |
 | S8 | view, sort, group, filter | ui/library.py | done | `search_filter_and_views` |
 | S9 | rate 1.0 (default for new books); the speed of each book | app.py set_rate | done | `speed_and_effects_per_book` |
@@ -136,18 +136,18 @@ Android does.
 |---|---|---|---|---|
 | W1 | Library: grid and list, Continue Listening, counts, empty pages | ui/library.py | done | `compare_look.sh`, `search_filter_and_views` |
 | W2 | Search, filter, sort, group | ui/library.py | done | `search_filter_and_views`, `sorting`, `groups_in_series_order` |
-| W3 | Menu on a book tile (right click) | ui/library.py | partial | Find Cover is missing; not opened by a test |
-| W4 | Book page: cover, details, progress, chapters, bookmarks, menu | ui/detail.py | partial | the menu lacks Find Cover Online and Embed Cover; the rest: `book_page_and_menu_actions`, `compare_look.sh` |
+| W3 | Menu on a book tile (right click) | ui/library.py | partial | complete; not opened by a test yet |
+| W4 | Book page: cover, details, progress, chapters, bookmarks, menu | ui/detail.py | done | `book_page_and_menu_actions`, `compare_look.sh`, `find_cover_and_embed_it` |
 | W5 | Now Playing: blurred cover, slider, times, chapter, skip and fine skip, lists of chapters and bookmarks | ui/nowplaying.py | partial | the Play On button is missing; the rest: `compare_look.sh` |
 | W6 | Mini player | ui/nowplaying.py MiniPlayer | done | `compare_look.sh`, `settings_from_the_dialogs` |
 | W7 | Speed button with presets and skip silence | ui/widgets.py SpeedButton | partial | there; its list isn't used by a test |
 | W8 | Audio button with all effects | ui/widgets.py AudioButton | partial | there; its list isn't used by a test |
 | W9 | Generated covers for books without one | ui/cover.py draw_placeholder | done | `compare_look.sh`, `same_colours_as_python` |
 | W10 | Adapts to the window: phone width, low, wide, very large | window.py, nowplaying.py | done | `fits_narrow_and_low_windows`, `compare_look.sh` |
-| W11 | Preferences (Playback, Library) | ui/dialogs.py | partial | the group Cover Art is missing; the rest: `settings_from_the_dialogs` |
-| W12 | Edit details; also write them into the files | ui/dialogs.py EditBookDialog, metadata.py write_tags | partial | in the library: `details_and_cover`; writing into the files is missing |
-| W13 | Find a cover online; cover from a file; put the cover into the files | ui/dialogs.py, metadata.py embed_cover | partial | from a file: `details_and_cover`; online and into the files is missing |
-| W14 | Missing covers are fetched by themselves (iTunes, Open Library, Google Books) | covers.py | missing | |
+| W11 | Preferences (Playback, Library) | ui/dialogs.py | done | `settings_from_the_dialogs`, `compare_look.sh` |
+| W12 | Edit details; also write them into the files | ui/dialogs.py EditBookDialog, metadata.py write_tags | done | `details_and_cover`, `details_into_the_files`, `compare_tags.py` |
+| W13 | Find a cover online; cover from a file; put the cover into the files | ui/dialogs.py, metadata.py embed_cover | done | `find_cover_and_embed_it`, `details_and_cover`, `compare_tags.py` |
+| W14 | Missing covers are fetched by themselves (iTunes, Open Library, Google Books) | covers.py | done | `missing_covers_are_fetched`, `compare_covers.py` |
 | W15 | Mark finished / unfinished, reset progress, open containing folder | window.py | partial | `book_page_and_menu_actions`; opening the folder isn't tested |
 | W16 | Keyboard shortcuts window, About | window.py, app.py | done | `keyboard` opens both |
 | W17 | Nothing is redrawn while hidden, or when nothing visible changed | ui/nowplaying.py on_screen, widgets.py move_bar | done | `nothing_is_drawn_when_nothing_changes` |

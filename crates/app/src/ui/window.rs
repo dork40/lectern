@@ -1,6 +1,7 @@
 //! The main window: the library with the small player below it, and Now Playing sliding over both.
 use crate::app::Lectern;
 use crate::events::Event;
+use crate::ui::coverpicker::{self, CoverPicker};
 use crate::ui::detail::{BookPage, tag};
 use crate::ui::dialogs;
 use crate::ui::library::Library;
@@ -203,19 +204,14 @@ impl MainWindow {
         add("play-book", |me, b| me.app.play_book(b, None, true));
         add("toggle-finished", |me, b| me.app.mark_finished(b, !b.finished));
         add("edit-book", |me, b| dialogs::edit_details(&me.app, b).present(Some(&me.window)));
-        add("cover-from-file", |me, b| {
-            let images = gtk::FileFilter::new();
-            images.set_name(Some("Images"));
-            images.add_mime_type("image/*");
-            let filters = gio::ListStore::from_iter([images]);
-            let dialog = gtk::FileDialog::builder().title("Choose Cover Image").filters(&filters);
-            let dialog = dialog.initial_folder(&gio::File::for_path(b.folder())).build();
-            let (app, b) = (me.app.clone(), b.clone());
-            dialog.open(Some(&me.window), gio::Cancellable::NONE, move |file| {
-                if let Some(path) = file.ok().and_then(|f| f.path()) {
-                    app.choose_cover(&b, &path);
-                }
-            });
+        add("find-cover", |me, b| CoverPicker::new(&me.app, b).dialog.present(Some(&me.window)));
+        add("cover-from-file", |me, b| coverpicker::choose_file(&me.app, b, || {}));
+        add("embed-cover", |me, b| {
+            if b.cover_path.as_ref().is_some_and(|p| !p.is_empty()) {
+                coverpicker::confirm_embed(&me.app, b);
+            } else {
+                me.toast("This book has no cover yet", None);
+            }
         });
         add("reset-progress", |me, b| me.app.reset_progress(b));
         add("open-folder", |me, b| {

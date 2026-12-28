@@ -308,6 +308,17 @@ impl CoverImage {
         self.imp().texture.borrow().is_some()
     }
 
+    /// What to draw while there is no picture.
+    pub fn set_names(&self, title: &str, author: &str) {
+        self.imp().names.replace((title.into(), author.into()));
+        self.queue_draw();
+    }
+
+    pub fn set_texture(&self, texture: &gdk::Texture) {
+        self.imp().texture.replace(Some(texture.clone()));
+        self.queue_draw();
+    }
+
     pub fn set_book(&self, book: &Book) {
         let i = self.imp();
         i.names.replace((book.title.clone(), book.author.clone()));

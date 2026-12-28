@@ -1,6 +1,7 @@
 //! Sleep timer, preferences and listening statistics.
 use crate::app::Lectern;
 use crate::ui::cover::CoverImage;
+use crate::ui::coverpicker::files as files_text;
 use crate::ui::widgets::boxed_list;
 use crate::ui::window::MainWindow;
 use adw::prelude::*;
@@ -193,6 +194,11 @@ pub fn edit_details(app: &Rc<Lectern>, book: &Book) -> adw::Dialog {
         (key, row)
     });
     page.add(&fields);
+    let files = adw::PreferencesGroup::new();
+    let write = adw::SwitchRow::builder().title("Also Write to Audio Files");
+    let write = write.subtitle("Update the tags inside the files as well").build();
+    files.add(&write);
+    page.add(&files);
     let view = adw::ToolbarView::builder().content(&page).build();
     view.add_top_bar(&header);
     let dialog = adw::Dialog::builder().title("Edit Details").content_width(460).child(&view).build();
@@ -204,8 +210,24 @@ pub fn edit_details(app: &Rc<Lectern>, book: &Book) -> adw::Dialog {
     });
     let (app, book, d) = (app.clone(), book.clone(), dialog.downgrade());
     save.connect_clicked(move |_| {
-        let new = rows.iter().map(|(key, row)| (*key, strip(&row.text()).to_string()));
-        let changed: Vec<_> = new.filter(|(key, text)| text != book.field(key)).collect();
+        let new = || rows.iter().map(|(key, row)| (*key, strip(&row.text()).to_string()));
+        if write.is_active() {
+            let body = format!("This modifies {}.", files_text(book.tracks.len()));
+            let ask = adw::AlertDialog::new(Some("Write Tags to Files?"), Some(&body));
+            ask.add_responses(&[("cancel", "Cancel"), ("write", "Write Tags")]);
+            ask.set_response_appearance("write", adw::ResponseAppearance::Suggested);
+            let (app, book, dialog, all) = (app.clone(), book.clone(), d.clone(), new().collect::<Vec<_>>());
+            ask.connect_response(Some("write"), move |_, _| {
+                app.edit_details(&book, all.clone());
+                app.write_details(&book, all.clone());
+                if let Some(d) = dialog.upgrade() {
+                    d.close();
+                }
+            });
+            ask.present(d.upgrade().as_ref());
+            return;
+        }
+        let changed: Vec<_> = new().filter(|(key, text)| text != book.field(key)).collect();
         if !changed.is_empty() {
             app.edit_details(&book, changed);
         }
@@ -330,6 +352,14 @@ pub fn preferences(app: &Rc<Lectern>, window: &Rc<MainWindow>) -> adw::Preferenc
     rescan.connect_activated(move |_| a.rescan());
     actions.add(&rescan);
     page.add(&actions);
+    let art = group("Cover Art", Some("Searches iTunes, Open Library and Google Books."));
+    let what = "Search for covers when books without art are imported";
+    art.add(&switch(app, "Find Missing Covers Online", what, "cover_auto_fetch"));
+    let what = "Otherwise use “Find Cover” to choose yourself";
+    art.add(&switch(app, "Automatically Pick Best Match", what, "cover_auto_pick"));
+    let what = "Ask after choosing a cover; files are never changed without asking";
+    art.add(&switch(app, "Offer to Embed Covers Into Files", what, "cover_embed"));
+    page.add(&art);
     dialog.add(&page);
     dialog
 }

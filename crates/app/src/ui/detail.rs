@@ -252,7 +252,9 @@ impl BookPage {
         self.menu.remove_all();
         let section = gio::Menu::new();
         section.append(Some("Edit Details…"), Some(&book_action("edit-book", b.id)));
+        section.append(Some("Find Cover Online…"), Some(&book_action("find-cover", b.id)));
         section.append(Some("Set Cover From File…"), Some(&book_action("cover-from-file", b.id)));
+        section.append(Some("Embed Cover Into Files…"), Some(&book_action("embed-cover", b.id)));
         self.menu.append_section(None, &section);
         let section = gio::Menu::new();
         let finished = if b.finished { "Mark as Unfinished" } else { "Mark as Finished" };

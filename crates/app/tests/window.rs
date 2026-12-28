@@ -47,6 +47,9 @@ tests!(
     goes_back_after_a_long_break,
     details_and_cover,
     settings_from_the_dialogs,
+    missing_covers_are_fetched,
+    find_cover_and_embed_it,
+    details_into_the_files,
 );
 
 fn main() {
@@ -64,6 +67,7 @@ fn main() {
         TESTS.iter().find(|t| t.0 == name).expect("a test of this name").1();
         return;
     }
+    let covers = cover_stand_in(&books);
     // every test gets a process, folders and books of its own
     let mut failed = Vec::new();
     for (name, _) in TESTS.iter().filter(|t| args.is_empty() || args.iter().any(|a| t.0.contains(a.as_str()))) {
@@ -74,6 +78,7 @@ fn main() {
         let start = Instant::now();
         let mut run = std::process::Command::new(std::env::current_exe().unwrap());
         run.args(["--run", name]).env("HOME", home.path()).env("LECTERN_TEST_BOOKS", &copy);
+        run.env("LECTERN_COVER_SERVER", &covers);
         for (var, dir) in [("XDG_DATA_HOME", "data"), ("XDG_CACHE_HOME", "cache"), ("XDG_STATE_HOME", "state")] {
             run.env(var, home.path().join(dir));
         }
@@ -97,6 +102,54 @@ fn main() {
     assert!(failed.is_empty(), "failed: {failed:?}");
 }
 
+/// Plays the three cover services on this computer. It knows covers for "Small Hours", drops the line for "offline", and
+/// tells at /log what it was asked.
+fn cover_stand_in(books: &std::path::Path) -> String {
+    use std::io::{BufRead, BufReader, Write};
+    let image = std::fs::read(books.join("Jonah Pike/Harbor Lights/Book 2 - The Lantern Keeper/folder.jpg")).unwrap();
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", server.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let mut asked = Vec::<String>::new();
+        for mut stream in server.incoming().flatten() {
+            let mut lines = BufReader::new(stream.try_clone().unwrap()).lines().map_while(Result::ok);
+            let first = lines.next().unwrap_or_default();
+            let path = first.split(' ').nth(1).unwrap_or("").to_string();
+            lines.take_while(|l| !l.is_empty()).for_each(drop);
+            if path.contains("offline") {
+                continue;
+            }
+            let hit = path.contains("Small+Hours");
+            let body = match path.split('/').nth(1).unwrap_or("") {
+                "log" => json!(std::mem::take(&mut asked)).to_string().into_bytes(),
+                "itunes.apple.com" if hit => json!({"results": [
+                    {"collectionName": "Something Else", "artistName": "Nobody", "artworkUrl100": "https://img/x/100x100bb.jpg"},
+                    {"collectionName": "Small Hours", "artistName": "Penny Arden", "artworkUrl100": "https://img/good/100x100bb.jpg"},
+                ]}).to_string().into_bytes(),
+                "img" => image.clone(),
+                _ => b"{}".to_vec(),
+            };
+            if !path.starts_with("/log") {
+                asked.push(path);
+            }
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            let _ = stream.write_all(&[head.as_bytes(), &body].concat());
+        }
+    });
+    address
+}
+
+/// What the stand-in was asked since the last time.
+fn asked() -> Vec<String> {
+    use std::io::{Read, Write};
+    let server = std::env::var("LECTERN_COVER_SERVER").unwrap();
+    let mut s = std::net::TcpStream::connect(server.trim_start_matches("http://")).unwrap();
+    s.write_all(b"GET /log HTTP/1.1\r\n\r\n").unwrap();
+    let mut answer = String::new();
+    s.read_to_string(&mut answer).unwrap();
+    serde_json::from_str(answer.split_once("\r\n\r\n").unwrap().1).unwrap()
+}
+
 // ---------------------------------------------------------------------- help
 fn books() -> PathBuf {
     std::env::var_os("LECTERN_TEST_BOOKS").unwrap().into()
@@ -113,6 +166,7 @@ fn scanned() -> Database {
     let db = db();
     db.add_folder(books().to_str().unwrap()).unwrap();
     db.set_setting("rewind_on_resume", &json!(false)).unwrap();
+    db.set_setting("cover_auto_fetch", &json!(false)).unwrap();
     Scanner::new(Dirs::from_env()).scan(&db, false, &|_, _| {});
     db.set_setting("scan_version", &json!(lectern_core::consts::SCAN_VERSION)).unwrap();
     db
@@ -759,6 +813,104 @@ fn details_and_cover() {
         app.scan(true);
         until("the scan", || !app.scanning()).await;
         assert_eq!(app.book(b.id).unwrap().cover_path, Some(path));
+    });
+}
+
+fn missing_covers_are_fetched() {
+    let db = scanned();
+    db.set_setting("cover_auto_fetch", &json!(true)).unwrap();
+    let without: Vec<Book> = db.all_books().unwrap().into_iter().filter(|b| b.cover_path.is_none()).collect();
+    assert!(without.len() > 1 && without.iter().any(|b| b.title == "Small Hours"), "{without:?}");
+    let id = find(&db, "Small Hours").id;
+    with_app(&[], move |app, w| async move {
+        app.play_book(&app.book(id).unwrap(), None, false);
+        until("the cover", || app.db.cover_source(id).unwrap().as_deref() == Some("online")).await;
+        w.open_now_playing();
+        until("the picture", || w.now_playing.cover.has_picture()).await;
+        let missed = || app.setting("cover_misses").as_object().map_or(0, |m| m.len());
+        until("the others", || missed() == without.len() - 1).await;
+        let questions = asked();
+        let about = |t: &str| questions.iter().filter(|q| q.contains(t)).count();
+        assert_eq!((about("Small+Hours"), about("Quiet+Orbit")), (1, 0), "{questions:?}");
+        assert!(questions.iter().any(|q| q.contains("/img/good/3000x3000bb.jpg")));
+        app.scan(false);
+        until("the scan", || !app.scanning()).await;
+        pause(800).await;
+        assert_eq!(asked(), Vec::<String>::new(), "not again before a week is over");
+    });
+}
+
+fn find_cover_and_embed_it() {
+    let db = scanned();
+    let b = find(&db, "Small Hours");
+    db.set_setting("cover_embed", &json!(true)).unwrap();
+    with_app(&[], move |app, w| async move {
+        assert_eq!(asked(), Vec::<String>::new(), "switched off, nothing is asked");
+        let picker = lectern::ui::coverpicker::CoverPicker::new(&app, &b);
+        picker.dialog.present(Some(&w.window));
+        let shows = |p: &'static str| picker.stack.visible_child_name().is_some_and(|n| n == p);
+        until("results", || shows("results")).await;
+        let texts = labels(&picker.dialog);
+        assert!(texts.iter().any(|t| t == "iTunes · 100% match"), "{texts:?}");
+        for (query, page) in [("offline", "offline"), ("unknown", "empty"), ("Small Hours Penny Arden", "results")] {
+            picker.entry.set_text(query);
+            picker.search();
+            until(page, || shows(page)).await;
+        }
+        assert!(picker.apply.is_sensitive());
+        picker.apply.emit_clicked();
+        until("the question", || w.window.visible_dialog().is_some_and(|d| d.is::<adw::AlertDialog>())).await;
+        let now = app.book(b.id).unwrap();
+        assert_eq!(app.db.cover_source(b.id).unwrap().as_deref(), Some("online"));
+        let before = std::fs::read(&b.path).unwrap();
+        assert!(lectern_core::tags::read(&b.path).unwrap().cover.is_none());
+        let ask = w.window.visible_dialog().unwrap();
+        ask.emit_by_name_with_details::<()>("response", glib::Quark::from_str("embed"), &[&"embed"]);
+        ask.force_close();
+        until("the file", || lectern_core::tags::read(&b.path).unwrap().cover.is_some()).await;
+        let (data, _) = lectern_core::tags::read(&b.path).unwrap().cover.unwrap();
+        assert_eq!(data, std::fs::read(now.cover_path.unwrap()).unwrap());
+        let after = std::fs::read(&b.path).unwrap();
+        assert!(after.ends_with(&before[before.len() - 5000..]));
+    });
+}
+
+fn details_into_the_files() {
+    let db = scanned();
+    let b = find(&db, "Lantern Keeper");
+    with_app(&[], move |app, w| async move {
+        app.play_book(&b, Some(2.0), true);
+        lectern::ui::dialogs::edit_details(&app, &b).present(Some(&w.window));
+        until("the dialog", || w.window.visible_dialog().is_some()).await;
+        let dialog = w.window.visible_dialog().unwrap();
+        let all = descendants(dialog.upcast_ref());
+        all.iter().filter_map(|w| w.downcast_ref::<adw::EntryRow>()).nth(2).unwrap().set_text("Sam Reed");
+        all.iter().filter_map(|w| w.downcast_ref::<adw::SwitchRow>()).next().unwrap().set_active(true);
+        let read = |i: usize| lectern_core::tags::read(&b.tracks[i].path).unwrap();
+        let old = read(1);
+        assert_ne!(old.tags.get("narrator").map(String::as_str), Some("Sam Reed"));
+        buttons(&dialog, "Save").emit_clicked();
+        until("the question", || w.window.visible_dialog().is_some_and(|d| d.is::<adw::AlertDialog>())).await;
+        let ask = w.window.visible_dialog().unwrap();
+        assert!(ask.downcast_ref::<adw::AlertDialog>().unwrap().body().contains("4 audio files"));
+        pause(300).await;
+        assert_eq!(read(1).tags, old.tags, "nothing without a yes");
+        ask.emit_by_name_with_details::<()>("response", glib::Quark::from_str("write"), &[&"write"]);
+        until("the last file", || read(3).tags.get("narrator").is_some_and(|n| n == "Sam Reed")).await;
+        let new = read(1);
+        assert_eq!(
+            (new.duration, new.tags.get("title")),
+            (old.duration, old.tags.get("title")),
+            "titles are chapters"
+        );
+        assert_eq!(app.book(b.id).unwrap().narrator, "Sam Reed");
+        // the book plays on, also into files written in the meantime
+        app.player.seek(24.0);
+        until("the second file", || app.player.position() > 26.0).await;
+        assert!(app.player.playing());
+        until("the scan", || !app.scanning()).await;
+        assert!(near(app.book(b.id).unwrap().duration, b.duration, 0.0001));
+        ask.force_close();
     });
 }
 

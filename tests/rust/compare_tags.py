@@ -119,7 +119,7 @@ def main():
                     problem.append(f"other tags changed: {lost}")
                 if sound(f) != sound(b):
                     problem.append("other sound")
-            if [p for p in work.iterdir() if "lectern-new" in p.name]:
+            if [p for p in work.iterdir() if p.name.startswith(".")]:
                 problem.append("a file was left behind")
             if problem:
                 bad += 1

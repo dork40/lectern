@@ -41,9 +41,9 @@ pub fn write(path: &str, change: &Change) -> Result<()> {
     let before = parse(&mut src, format)?;
     let sound = fingerprint(&mut src, format)?;
 
-    // hidden, and with an ending no scan takes for a book
-    let file = path.file_name().unwrap_or_default().to_string_lossy();
-    let new = path.with_file_name(format!(".{file}.{}.lectern-new", std::process::id()));
+    // hidden, without the ending of a book, and always the same one: what a crash left behind is used again
+    let file = crate::scanner::hex(&Sha1::digest(path.file_name().unwrap_or_default().as_encoded_bytes()));
+    let new = path.with_file_name(format!(".lectern-new-{}", &file[..16]));
     let done = (|| {
         let made = File::create(&new).map_err(|e| format!("no new file can be made in the folder: {e}"))?;
         made.set_permissions(std::fs::metadata(&path)?.permissions())?;

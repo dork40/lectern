@@ -1,4 +1,5 @@
 """Find books on disk, read their metadata into the database, watch for changes."""
+import errno
 import hashlib
 import json
 import logging
@@ -168,14 +169,21 @@ def group_files(files, album=album_of):
     return books
 
 
-def discover(root):
+def discover(root, unreadable=None):
     """Walk ``root`` and return a Candidate per book (see group_files for the rules).
 
-    CD1/Disc 2/... subfolders are merged into their parent folder's book.
+    CD1/Disc 2/... subfolders are merged into their parent folder's book. Folders that are there
+    but can't be read are added to the list ``unreadable``.
     """
     root = str(root)
     out = []
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+
+    def failed(e):
+        if e.errno not in (errno.ENOENT, errno.ENOTDIR) and unreadable is not None:
+            log.warning("cannot read %s: %s", e.filename, e.strerror)
+            unreadable.append(e.filename)
+
+    for dirpath, dirnames, filenames in os.walk(root, onerror=failed, followlinks=False):
         dirnames[:] = sorted((d for d in dirnames if not d.startswith(".")), key=natural_key)
         audio = _audio_in(dirpath, filenames)
         beside, names = {dirpath: metadata.chapters_files(filenames)}, {dirpath: filenames}
@@ -188,7 +196,7 @@ def discover(root):
                 try:
                     sub_names = os.listdir(sub)
                 except OSError:
-                    continue
+                    continue        # the walk gets there as well and reports it
                 sub_audio = _audio_in(sub, sub_names)
                 if sub_audio:
                     beside[sub], names[sub] = metadata.chapters_files(sub_names), sub_names
@@ -260,6 +268,29 @@ def folder_id(path):
     return [inode, created + nsec]
 
 
+MOUNTINFO = "/proc/self/mountinfo"
+
+
+def mounts_in(root):
+    """The folders in ``root`` (or ``root`` itself) that a drive or network folder is mounted on now."""
+    try:
+        with open(MOUNTINFO, encoding="utf-8", errors="surrogateescape", newline="\n") as fh:
+            lines = list(fh)
+    except OSError:
+        return set()
+    base, real = root.rstrip("/"), os.path.realpath(root).rstrip("/")
+    out = set()
+    for line in lines:
+        fields, _, source = line.partition(" - ")
+        if source.startswith("autofs "):        # only waiting for the real one
+            continue
+        # spaces and the like are written as \040
+        path = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), fields.split(" ")[4])
+        if path == real or path.startswith(real + "/"):
+            out.add(base + path[len(real):])
+    return out
+
+
 def _readable(folder):
     try:
         with os.scandir(folder):
@@ -267,6 +298,10 @@ def _readable(folder):
     except OSError as e:
         log.warning("cannot read library folder %s: %s", folder, e)
         return False
+
+
+def _inside(path, folder):
+    return path == folder or path.startswith(folder.rstrip("/") + "/")
 
 
 def _same_ending(a, b):
@@ -463,6 +498,7 @@ class Scanner(GObject.Object):
         self._thread = None
         self._again = False
         self._folder_ids = {}
+        self._mounts = set()
 
     @property
     def running(self):
@@ -498,8 +534,12 @@ class Scanner(GObject.Object):
             self._seen = set()
             ids = self.db.get_setting("folder_ids") or {}
             self._folder_ids = {r: i for r, i in ids.items() if r in roots}
+            mounts = self.db.get_setting("mounts") or []
+            self._mounts = {m for m in mounts if any(_inside(m, r) for r in roots)}
             for root in roots:
                 gone |= self._scan_root(root, full, stats)
+            if self._mounts != set(mounts):
+                self.db.set_setting("mounts", sorted(self._mounts))
             if self._folder_ids != ids:
                 self.db.set_setting("folder_ids", self._folder_ids)
             self._settle_gone(gone, self._renamed(roots), stats)
@@ -514,7 +554,15 @@ class Scanner(GObject.Object):
         if not os.path.isdir(root):
             log.warning("library folder %s is not available; keeping its books", root)
             return set()
-        candidates = discover(root)
+        unreadable = []
+        for m in self._mounts:
+            os.path.exists(os.path.join(m, "."))    # wakes a drive that is mounted on demand
+        mounted = mounts_in(root)
+        candidates = discover(root, unreadable)
+        mounted_since = mounts_in(root)
+        self._mounts |= mounted | mounted_since
+        # not mounted all the time: the walk may have seen the empty folder below
+        unmounted = {m for m in self._mounts if _inside(m, root)} - (mounted & mounted_since)
         known = self.db.known_books(root)
         if candidates:
             self._folder_ids[root] = folder_id(root)
@@ -522,10 +570,18 @@ class Scanner(GObject.Object):
             # an unreadable network folder, or the empty folder a drive is usually mounted on
             log.warning("library folder %s is empty and not the one seen before; keeping its books", root)
             return set()
+        held = self._held(root, candidates, unmounted | set(unreadable))
+        held_files = {f for files in held.values() for f in files}
+        # a mount folder that isn't one any more and misses no book is an ordinary folder
+        self._mounts -= {m for m in unmounted - mounted_since if not any(_inside(f, m) for f in held_files)}
+        # part of a held book may still be there; it is neither a change nor a book of its own
+        candidates = [c for c in candidates
+                      if c.path not in held and (c.path in known or not held_files.issuperset(c.files))]
         seen = getattr(self, "_seen", None)
         if seen is not None:
             for c in candidates:
                 seen.update(c.files)
+            seen |= held_files
         covers = self.db.covers(root)
         found = set()
         total = len(candidates)
@@ -555,7 +611,19 @@ class Scanner(GObject.Object):
             self._progress(n, total)
 
         _info_cache.clear()     # only reuse reads within one scan
-        return {i for path, (i, _) in known.items() if path not in found}
+        return {i for path, (i, _) in known.items() if path not in found and path not in held}
+
+    def _held(self, root, candidates, away):
+        """{path: files} of the known books with files that are missing only because a folder in
+        ``away`` isn't mounted or can't be read. They stay as they are."""
+        if not away:
+            return {}
+        there = {c.path: c.files for c in candidates}
+        held = {path: files for path, files in self.db.files(root).items()
+                if any(_inside(f, d) for f in set(files).difference(there.get(path, ())) for d in away)}
+        if held:
+            log.warning("%s not mounted or not readable; keeping %d books", ", ".join(sorted(away)), len(held))
+        return held
 
     def _cover_is_current(self, c, book_id, covers, stats):
         """Look for a new or removed image beside a known book. False if the book has to be read

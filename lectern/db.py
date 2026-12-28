@@ -198,6 +198,11 @@ class Database:
         return {r["path"]: (r["id"], r["signature"])
                 for r in self._query("SELECT id, path, signature FROM books WHERE root=?", (str(root),))}
 
+    def files(self, root):
+        """{path: audio files} of the books scanned from ``root``."""
+        return {r["path"]: [t["path"] for t in json.loads(r["tracks"] or "[]")] for r in self._query(
+            "SELECT path, tracks FROM books WHERE root=?", (str(root),))}
+
     def covers(self, root):
         """{id: (cover path, source)} for books scanned from ``root``."""
         return {r["id"]: (r["cover_path"], r["cover_source"]) for r in self._query(

@@ -334,6 +334,8 @@ class Application(Adw.Application):
             self.player.unload()
         self.db.remove_folder(path)
         self.watcher.watch(self.db.folders())
+        if self.db.folders():
+            self.scanner.scan()     # another folder may have the same books: they take over the place
         self.emit("library-changed")
 
     def rescan(self, full=False):

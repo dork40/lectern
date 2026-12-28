@@ -153,3 +153,23 @@ def test_removed_while_a_scan_was_running(lib):
     lib.db._exec("DELETE FROM folders WHERE path=?", (str(lib.a),))
     assert lib.scan() == {}
     assert_kept(lib, add(lib, lib.a)[str(lib.a / "Winter.mp3")], old_id)
+
+
+def test_renamed_back_again(lib):
+    old_id = lib.listened_to(lib.a / "Winter.mp3")
+    new = lib.tmp / "renamed"
+    lib.a.rename(new)
+    add(lib, new)
+    new.rename(lib.a)
+    books = lib.scan()
+    assert list(books) == [str(lib.a / "Winter.mp3")]
+    assert_kept(lib, books[str(lib.a / "Winter.mp3")], old_id)
+
+
+def test_opened_after_its_folder_was_removed(lib):
+    old_id = lib.listened_to(lib.a / "Winter.mp3")
+    remove(lib, lib.a)
+    data = scanner.build_book(scanner.candidate_for(str(lib.a / "Winter.mp3"), []))
+    data["root"] = scanner.OPENED_ROOT
+    assert lib.db.upsert_book(data) == old_id
+    assert_kept(lib, lib.scan()[str(lib.a / "Winter.mp3")], old_id)

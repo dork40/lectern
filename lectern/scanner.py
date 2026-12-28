@@ -271,24 +271,66 @@ def folder_id(path):
 MOUNTINFO = "/proc/self/mountinfo"
 
 
-def mounts_in(root):
-    """The folders in ``root`` (or ``root`` itself) that a drive or network folder is mounted on now."""
+def _mount_table():
+    """(folder, file system type, device or address) of everything that is mounted now."""
     try:
         with open(MOUNTINFO, encoding="utf-8", errors="surrogateescape", newline="\n") as fh:
             lines = list(fh)
     except OSError:
-        return set()
-    base, real = root.rstrip("/"), os.path.realpath(root).rstrip("/")
-    out = set()
+        return
     for line in lines:
         fields, _, source = line.partition(" - ")
-        if source.startswith("autofs "):        # only waiting for the real one
+        kind, device = source.split(" ")[:2]
+        if kind == "autofs":        # only waiting for the real one
             continue
         # spaces and the like are written as \040
-        path = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), fields.split(" ")[4])
-        if path == real or path.startswith(real + "/"):
-            out.add(base + path[len(real):])
-    return out
+        path, device = (re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), text)
+                        for text in (fields.split(" ")[4], device))
+        yield path, kind, device
+
+
+def mounts_in(root):
+    """The folders in ``root`` (or ``root`` itself) that a drive or network folder is mounted on now."""
+    base, real = root.rstrip("/"), os.path.realpath(root).rstrip("/")
+    return {base + path[len(real):] for path, _, _ in _mount_table() if path == real or path.startswith(real + "/")}
+
+
+def drive_of(path):
+    """[mount folder, name] of the drive or network folder ``path`` is on now, or None."""
+    mount = kind = device = None
+    for m, k, d in _mount_table():
+        if _inside(path, m) and len(m) >= len(mount or ""):      # of two on one folder the later one is seen
+            mount, kind, device = m, k, d
+    if mount is None:
+        return None
+    if kind == "fuse.gvfsd-fuse" and path != mount:     # the file manager's network folders, all in one mount
+        return [os.path.join(mount, path[len(mount):].strip("/").split("/")[0]), device]
+    if device.startswith("/dev/"):      # sdb1 may be another stick tomorrow
+        try:
+            with os.scandir("/dev/disk/by-uuid") as ids:
+                real = os.path.realpath(device)
+                device = next((e.name for e in ids if os.path.realpath(e.path) == real), device)
+        except OSError:
+            pass
+    return [mount, device]
+
+
+def _drive_is_here(drive, path):
+    if drive is None:       # not known: a drive's folder usually goes with it
+        return os.path.isdir(os.path.dirname(path))
+    return os.path.isdir(drive[0]) and drive_of(drive[0]) == drive
+
+
+def _exists(path):
+    """None if there is no telling, because of a read error."""
+    try:
+        os.stat(path)
+        return True
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as e:
+        log.warning("cannot read %s: %s", path, e)
+        return None
 
 
 def _readable(folder):
@@ -457,6 +499,7 @@ def _build_ahead(candidates, threads=SCAN_THREADS):
 
 
 OPENED_ROOT = ""   # root of books opened from a file manager, outside the library folders
+OPENED_FROM = "opened_from"     # setting: {path: drive_of(path)} of these books
 
 
 def candidate_for(path, roots):
@@ -481,6 +524,33 @@ def candidate_for(path, roots):
                                  chapters_file=metadata.find_chapters_file(path, alone))
             return Candidate(directory, "folder", group, root or os.path.dirname(directory))
     return Candidate(path, "file", [path], root or directory, exclusive_dir=False)
+
+
+def open_book(db, path):
+    """The id of the book a file or folder opened from outside belongs to, imported if needed, or None."""
+    roots = db.folders()
+    c = candidate_for(path, roots)
+    if c is None:
+        return None
+    book = next((b for b in db.all_books() if b.path == c.path), None)
+    if book:
+        return book.id
+    data = build_book(c)
+    outside = not any(c.path.startswith(r.rstrip("/") + "/") for r in roots)
+    if outside:
+        data["root"] = OPENED_ROOT
+    hidden = {i: p for p, (i, _) in db.known_books(REMOVED_ROOT).items()}
+    book_id = db.upsert_book(data)      # a hidden one with this path is back now
+    if outside:
+        db.update_setting(OPENED_FROM, {c.path: drive_of(c.path)})
+    if book_id not in hidden:
+        # the same stick may be mounted under another name
+        same = [i for i, (_, fp) in db.fingerprints().items() if i in hidden and fp == data["fingerprint"]]
+        if same:
+            old_id = max(same, key=lambda i: _same_ending(c.path, hidden[i]))
+            db.adopt(old_id, book_id)
+            return old_id
+    return book_id
 
 
 class Scanner(GObject.Object):
@@ -526,9 +596,7 @@ class Scanner(GObject.Object):
         try:
             load_album_cache()
             roots = self.db.folders()
-            # books opened directly ("Open With") have no library root; drop them once their files go
-            gone = {i for path, (i, _) in self.db.known_books(OPENED_ROOT).items()
-                    if not os.path.exists(path.split("::")[0])}
+            gone, away = self._opened(roots, stats)
             for stale in set(self.db.roots()) - set(roots) - {OPENED_ROOT}:
                 stats["removed"] += self.db.hide_books(stale)
             self._seen = set()
@@ -542,12 +610,49 @@ class Scanner(GObject.Object):
                 self.db.set_setting("mounts", sorted(self._mounts))
             if self._folder_ids != ids:
                 self.db.set_setting("folder_ids", self._folder_ids)
-            self._settle_gone(gone, self._renamed(roots), stats)
+            self._settle_gone(gone, self._renamed(roots), stats, away)
+            self._forget_drives()
             save_album_cache(keep=self._seen)
         except Exception:  # noqa: BLE001
             log.exception("library scan failed")
             stats["errors"] += 1
         GLib.idle_add(self._done, stats)
+
+    def _opened(self, roots, stats):
+        """Books opened directly ("Open With") have no library folder. Returns the ids of those whose
+        files are gone, and which of them are only on a drive that isn't there: they leave the library
+        too, but come back with it."""
+        drives = self.db.get_setting(OPENED_FROM) or {}
+        shown = self.db.known_books(OPENED_ROOT)
+        hidden = {path: v for path, v in self.db.known_books(REMOVED_ROOT).items()
+                  if path in drives and not any(_inside(path, r) for r in roots)}
+        files = {**self.db.files(OPENED_ROOT), **self.db.files(REMOVED_ROOT)}
+        gone, away, notes = set(), set(), {}
+        for path, (book_id, _) in {**shown, **hidden}.items():
+            place, drive = path.split("::")[0], drives.get(path)
+            before, now = _drive_is_here(drive, place), drive_of(place)
+            there = _exists(place)
+            if there and any(map(_exists, files.get(path, ()))):
+                notes[path] = now
+            elif there and drive and not before:        # the empty folder the drive is mounted on
+                there = False
+            if there is False:
+                if not (before and _drive_is_here(drive, place)):
+                    away.add(book_id)
+                    notes[path] = drive
+                if path in shown or book_id not in away:
+                    gone.add(book_id)
+            elif there and path in hidden:
+                self.db.show(book_id, OPENED_ROOT)
+                stats["updated"] += 1
+        self.db.update_setting(OPENED_FROM, notes)
+        return gone, away
+
+    def _forget_drives(self):
+        noted = self.db.get_setting(OPENED_FROM)
+        if noted:
+            books = {**self.db.known_books(OPENED_ROOT), **self.db.known_books(REMOVED_ROOT)}
+            self.db.update_setting(OPENED_FROM, {}, drop=set(noted) - set(books))
 
     def _scan_root(self, root, full, stats):
         """Import new and changed books; returns the ids of books that are no longer there."""
@@ -647,10 +752,11 @@ class Scanner(GObject.Object):
         return {book_id for r in roots if self._folder_ids.get(r) in there and not os.path.isdir(r)
                 for book_id, _ in self.db.known_books(r).values()}
 
-    def _settle_gone(self, gone, renamed, stats):
+    def _settle_gone(self, gone, renamed, stats, away_drive=frozenset()):
         """Books whose files are no longer where they were: moved, or really deleted. Decided after
         every folder has been scanned, because a book may have moved from one to another. Books of
-        renamed and removed library folders are looked for as well, but never deleted here."""
+        renamed and removed library folders are looked for as well, but never deleted here; those in
+        ``away_drive`` are hidden."""
         waiting = renamed | {i for i, _ in self.db.known_books(REMOVED_ROOT).values()}
         if not gone and not waiting:
             return
@@ -674,7 +780,8 @@ class Scanner(GObject.Object):
             if new_id in stats["added"]:
                 stats["added"].remove(new_id)
             stats["updated"] += 1
-        self.db.delete_books(deleted)
+        self.db.hide([i for i in deleted if i in away_drive])
+        self.db.delete_books([i for i in deleted if i not in away_drive])
         stats["removed"] += len(deleted)
 
     def _done(self, stats):

@@ -2,8 +2,10 @@
 //!
 //! With gst-plugins-bad's LADSPA bridge and swh-plugins:
 //!
-//!     s16 ! silence ! scaletempo ! pitch ! F32 stereo ! equalizer-10bands ! equalizer-nbands ! level
-//!       ! volume(dyn) ! SC4 compressor ! look-ahead limiter ! volume(fade)
+//! ```text
+//! s16 ! silence ! scaletempo ! pitch ! F32 stereo ! equalizer-10bands ! equalizer-nbands ! level
+//!   ! volume(dyn) ! SC4 compressor ! look-ahead limiter ! volume(fade)
+//! ```
 //!
 //! The boost drives the look-ahead limiter, so it gets louder without clipping; the compressor in front evens out the
 //! narration so the limiter doesn't pump. Without those plugins `audioamplify ! rglimiter` takes their place.

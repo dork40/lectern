@@ -229,7 +229,7 @@ def test_playing_book_follows_its_files(lib):
     for n in (1, 2):
         (old / f"0{n}.mp3").write_bytes(b"x" * n)
     player = FakePlayer(lib.scan()[str(old)])
-    app = SimpleNamespace(player=player, db=lib.db, setting=lambda _k: False, emit=lambda *_: None,
+    app = SimpleNamespace(player=player, _follow_files=lambda fresh: Application._follow_files(app, fresh), db=lib.db, setting=lambda _k: False, emit=lambda *_: None,
                           toast=lambda *_: None, watcher=SimpleNamespace(watch=lambda _r: None))
     Application._on_scan_finished(app, None, lib.stats)
     assert player.signals == []                      # nothing moved: nothing to redraw

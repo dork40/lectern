@@ -91,3 +91,44 @@ pub fn picture(d: &[u8]) -> Option<(Picture, usize)> {
     let end = at + 4 + be(at)?;
     Some(((kind, mime, d.get(at + 4..end)?.to_vec()), end))
 }
+
+/// Comments as they are in the file, for changing some of them.
+#[derive(Debug, Default)]
+pub struct RawComments {
+    maker: Vec<u8>,
+    list: Vec<Vec<u8>>,
+}
+
+impl RawComments {
+    pub fn parse(d: &[u8]) -> Result<(Self, usize)> {
+        let broken = "damaged Vorbis comments";
+        let part = |at: usize| le32(d, at).and_then(|n| d.get(at + 4..at + 4 + n)).ok_or(broken);
+        let maker = part(0)?.to_vec();
+        let mut at = 8 + maker.len();
+        let mut list = Vec::new();
+        for _ in 0..le32(d, at - 4).ok_or(broken)? {
+            list.push(part(at)?.to_vec());
+            at += 4 + list[list.len() - 1].len();
+        }
+        Ok((Self { maker, list }, at))
+    }
+
+    /// One value for this key, at the place of the first one it had.
+    pub fn set(&mut self, key: &str, value: &str) {
+        let has =
+            |c: &Vec<u8>| c.get(key.len()) == Some(&b'=') && c[..key.len()].eq_ignore_ascii_case(key.as_bytes());
+        let place = self.list.iter().position(has).unwrap_or(self.list.len());
+        self.list.retain(|c| !has(c));
+        self.list.insert(place, format!("{key}={value}").into_bytes());
+    }
+
+    pub fn bytes(&self) -> Vec<u8> {
+        let size = |n: usize| (n as u32).to_le_bytes();
+        let mut out = [&size(self.maker.len())[..], &self.maker, &size(self.list.len())].concat();
+        for c in &self.list {
+            out.extend(size(c.len()));
+            out.extend(c);
+        }
+        out
+    }
+}

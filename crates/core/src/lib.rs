@@ -2,6 +2,7 @@
 pub mod color;
 pub mod consts;
 pub mod covers;
+pub mod coversearch;
 pub mod db;
 pub mod drives;
 pub mod effects;

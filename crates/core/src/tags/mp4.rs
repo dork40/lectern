@@ -1,13 +1,14 @@
 //! MP4, M4A and M4B files.
 use super::{Cover, Raw, Result, Source, Tags, be32, be64, clean, qtchapters, set};
 
-struct Atom {
-    name: [u8; 4],
+pub(super) struct Atom {
+    pub name: [u8; 4],
+    pub start: u64,
     /// Place and size of the contents.
-    at: u64,
-    size: u64,
-    end: u64,
-    children: Option<Vec<Atom>>,
+    pub at: u64,
+    pub size: u64,
+    pub end: u64,
+    pub children: Option<Vec<Atom>>,
 }
 
 const CONTAINERS: [&[u8; 4]; 10] =
@@ -45,10 +46,10 @@ fn atom(src: &mut Source, pos: u64, level: u32) -> Result<Atom> {
         }
         children = Some(list);
     }
-    Ok(Atom { name, at, size: end - at, end, children })
+    Ok(Atom { name, start: pos, at, size: end - at, end, children })
 }
 
-fn find<'a>(list: &'a [Atom], path: &[&[u8; 4]]) -> Option<&'a Atom> {
+pub(super) fn find<'a>(list: &'a [Atom], path: &[&[u8; 4]]) -> Option<&'a Atom> {
     let (first, rest) = path.split_first()?;
     let a = list.iter().find(|a| a.name == **first)?;
     if rest.is_empty() { Some(a) } else { find(a.children.as_deref()?, rest) }
@@ -162,13 +163,18 @@ fn nero_chapters(d: &[u8]) -> Option<Vec<(f64, String)>> {
         .collect()
 }
 
-pub fn read(src: &mut Source) -> Result<Raw> {
+pub(super) fn atoms(src: &mut Source) -> Result<Vec<Atom>> {
     let (mut atoms, mut pos) = (Vec::new(), 0);
     while pos + 8 <= src.len {
         let a = atom(src, pos, 0)?;
         pos = a.end;
         atoms.push(a);
     }
+    Ok(atoms)
+}
+
+pub fn read(src: &mut Source) -> Result<Raw> {
+    let atoms = atoms(src)?;
     let moov = find(&atoms, &[b"moov"]).and_then(|a| a.children.as_deref()).ok_or("not an MP4 file")?;
     let mut raw = Raw { duration: duration(src, moov)?, ..Raw::default() };
 

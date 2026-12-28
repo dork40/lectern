@@ -31,6 +31,8 @@ jobs:
           python3 tests/rust/make_odd_library.py "$RUNNER_TEMP/odd"
           python3 tests/rust/compare.py library "$RUNNER_TEMP/odd" --show
           python3 tests/rust/compare.py settings --show
+          python3 tests/rust/compare_tags.py "$RUNNER_TEMP/odd" --show
+          python3 tests/rust/compare_covers.py
       - name: PARITY.md names real tests
         run: python3 scripts/parity.py
 

@@ -1,4 +1,5 @@
 //! ID3 tags: versions 2.2, 2.3 and 2.4, with version 1 for what they leave open.
+use super::write::RawFrame;
 use super::{Cover, Result, Source, Tags, be32, clean, front_cover, set};
 use std::io::Read;
 
@@ -55,9 +56,9 @@ pub struct Id3 {
 }
 
 #[derive(Clone, Copy)]
-struct Header {
-    version: u8,
-    unsynch: bool,
+pub(super) struct Header {
+    pub version: u8,
+    pub unsynch: bool,
 }
 
 fn synchsafe(b: &[u8]) -> usize {
@@ -266,37 +267,46 @@ fn plain_sizes(data: &[u8]) -> bool {
     plain > safe || (plain == safe && safe_off >= 1 && plain_off <= 1)
 }
 
-impl Id3 {
-    fn parse(h: Header, mut data: Vec<u8>) -> Self {
-        let mut out = Self::default();
-        if h.version < 4 && h.unsynch {
-            data = undo_unsynch(&data).unwrap_or(data);
+/// The frames of a tag: name as in version 2.4, or empty if unknown, name in the file, flags and contents.
+fn split(h: Header, mut data: Vec<u8>) -> Vec<(String, Vec<u8>, u16, Vec<u8>)> {
+    let mut out = Vec::new();
+    if h.version < 4 && h.unsynch {
+        data = undo_unsynch(&data).unwrap_or(data);
+    }
+    let plain = h.version < 4 || plain_sizes(&data);
+    let head = if h.version == 2 { 6 } else { 10 };
+    let mut rest = &data[..];
+    while rest.len() >= head {
+        let id = &rest[..if h.version == 2 { 3 } else { 4 }];
+        if id.iter().all(|b| *b == 0) {
+            break;
         }
-        let plain = h.version < 4 || plain_sizes(&data);
-        let head = if h.version == 2 { 6 } else { 10 };
-        let mut rest = &data[..];
-        while rest.len() >= head {
-            let id = &rest[..if h.version == 2 { 3 } else { 4 }];
-            if id.iter().all(|b| *b == 0) {
-                break;
-            }
-            let (size, flags) = match h.version {
-                2 => (be32(&[0, rest[3], rest[4], rest[5]]) as usize, 0),
-                _ if plain => (be32(&rest[4..8]) as usize, u16::from_be_bytes([rest[8], rest[9]])),
-                _ => (synchsafe(&rest[4..8]), u16::from_be_bytes([rest[8], rest[9]])),
-            };
-            let end = (head + size).min(rest.len());
-            let body = &rest[head..end];
-            let name = std::str::from_utf8(id).ok().filter(|n| n.is_ascii());
-            rest = &rest[end..];
-            let Some(name) = name.filter(|_| size > 0) else { continue };
-            // some programs write version 2.3 frames with the names of 2.2
-            let short = if h.version == 2 { Some(name) } else { name.strip_suffix('\0') };
-            let name = match short {
-                Some(s) => OLD.iter().find(|(old, _)| *old == s).map_or("", |(_, new)| *new),
-                None => name,
-            };
-            if let Some((key, frame)) = unpack(h, flags, body).and_then(|b| parse(h, name, &b)) {
+        let (size, flags) = match h.version {
+            2 => (be32(&[0, rest[3], rest[4], rest[5]]) as usize, 0),
+            _ if plain => (be32(&rest[4..8]) as usize, u16::from_be_bytes([rest[8], rest[9]])),
+            _ => (synchsafe(&rest[4..8]), u16::from_be_bytes([rest[8], rest[9]])),
+        };
+        let end = (head + size).min(rest.len());
+        let body = &rest[head..end];
+        let name = std::str::from_utf8(id).ok().filter(|n| n.is_ascii());
+        rest = &rest[end..];
+        let Some(name) = name.filter(|_| size > 0) else { continue };
+        // some programs write version 2.3 frames with the names of 2.2
+        let short = if h.version == 2 { Some(name) } else { name.strip_suffix('\0') };
+        let known = match short {
+            Some(s) => OLD.iter().find(|(old, _)| *old == s).map_or("", |(_, new)| *new),
+            None => name,
+        };
+        out.push((known.to_string(), id.to_vec(), flags, body.to_vec()));
+    }
+    out
+}
+
+impl Id3 {
+    fn parse(h: Header, data: Vec<u8>) -> Self {
+        let mut out = Self::default();
+        for (name, _, flags, body) in split(h, data) {
+            if let Some((key, frame)) = unpack(h, flags, &body).and_then(|b| parse(h, &name, &b)) {
                 out.add(key, frame);
             }
         }
@@ -428,21 +438,8 @@ fn version1(src: &mut Source, date: &'static str) -> Result<Vec<(&'static str, S
     Ok(fields.into_iter().filter(|(_, v)| !v.is_empty()).collect())
 }
 
-/// The tag, if there is one, and the size of its version 2 part at the start of the file.
-pub fn read(src: &mut Source) -> Result<(Option<Id3>, u64)> {
-    let h = src.read(0, 10)?.to_vec();
-    if h.len() < 10 || !h.starts_with(b"ID3") || !(2..=4).contains(&h[3]) {
-        let old = version1(src, "TDRC")?;
-        if old.is_empty() {
-            let unsupported = h.len() == 10 && h.starts_with(b"ID3");
-            return if unsupported { Err(format!("ID3v2.{} isn't supported", h[3]).into()) } else { Ok((None, 0)) };
-        }
-        let mut tag = Id3::default();
-        for (k, v) in old {
-            tag.add(k.into(), Frame::Text(vec![v]));
-        }
-        return Ok((Some(tag), 0));
-    }
+/// The version 2 tag with this header, without its own header and extended header.
+fn contents(src: &mut Source, h: &[u8]) -> Result<(Header, Vec<u8>)> {
     let (version, mut flags) = (h[3], h[5]);
     if h[6..].iter().any(|b| b & 0x80 != 0) {
         return Err("the size of the ID3 tag is wrong".into());
@@ -470,16 +467,108 @@ pub fn read(src: &mut Source) -> Result<(Option<Id3>, u64)> {
             left = left.checked_sub(4 + n).ok_or("the extended ID3 header is too large")?;
         }
     }
-    let data = src.exact(at, left)?.to_vec();
-    let mut tag = Id3::parse(Header { version, unsynch: flags & 0x80 != 0 }, data);
-    for (k, v) in version1(src, if version == 4 { "TDRC" } else { "TYER" })? {
+    Ok((Header { version, unsynch: flags & 0x80 != 0 }, src.exact(at, left)?.to_vec()))
+}
+
+/// The tag, if there is one, and the size of its version 2 part at the start of the file.
+pub fn read(src: &mut Source) -> Result<(Option<Id3>, u64)> {
+    let h = src.read(0, 10)?.to_vec();
+    if h.len() < 10 || !h.starts_with(b"ID3") || !(2..=4).contains(&h[3]) {
+        let old = version1(src, "TDRC")?;
+        if old.is_empty() {
+            let unsupported = h.len() == 10 && h.starts_with(b"ID3");
+            return if unsupported { Err(format!("ID3v2.{} isn't supported", h[3]).into()) } else { Ok((None, 0)) };
+        }
+        let mut tag = Id3::default();
+        for (k, v) in old {
+            tag.add(k.into(), Frame::Text(vec![v]));
+        }
+        return Ok((Some(tag), 0));
+    }
+    let (header, data) = contents(src, &h)?;
+    let mut tag = Id3::parse(header, data);
+    for (k, v) in version1(src, if header.version == 4 { "TDRC" } else { "TYER" })? {
         let there = tag.frames.iter().any(|(have, _)| have == k);
         if !there {
             tag.add(k.into(), Frame::Text(vec![v]));
         }
     }
     tag.dates();
-    Ok((Some(tag), size as u64 + 10))
+    Ok((Some(tag), synchsafe(&h[6..]) as u64 + 10))
+}
+
+// ------------------------------------------------------------- for writing
+/// Where the version 2 tag at the start ends.
+pub(super) fn end(src: &mut Source) -> Result<u64> {
+    let h = src.read(0, 10)?;
+    if h.len() < 10 || !h.starts_with(b"ID3") {
+        return Ok(0);
+    }
+    let footer = if h[3] == 4 && h[5] & 0x10 != 0 { 10 } else { 0 };
+    Ok(synchsafe(&h[6..]) as u64 + 10 + footer)
+}
+
+/// The version 1 tag at the end.
+pub(super) fn old_tag(src: &mut Source) -> Result<Option<Vec<u8>>> {
+    let Some(at) = src.len.checked_sub(128) else { return Ok(None) };
+    let ape = at >= 5 && src.read(at - 5, 8)? == b"APETAGEX";
+    let d = src.read(at, 128)?;
+    Ok((d.starts_with(b"TAG") && !ape).then(|| d.to_vec()))
+}
+
+/// All frames of the version 2 tag, for a new tag of the same version.
+pub(super) fn raw_frames(src: &mut Source) -> Result<(Header, Vec<RawFrame>)> {
+    let h = src.read(0, 10)?.to_vec();
+    if h.len() < 10 || !h.starts_with(b"ID3") {
+        return Ok((Header { version: 4, unsynch: false }, Vec::new()));
+    }
+    let (header, data) = contents(src, &h)?;
+    let frames = split(header, data).into_iter().map(|(name, id, flags, body)| {
+        let key = unpack(header, flags, &body).and_then(|b| parse(header, &name, &b)).map_or(name, |(key, _)| key);
+        RawFrame { key, id, flags, body }
+    });
+    Ok((Header { unsynch: header.unsynch && header.version == 4, ..header }, frames.collect()))
+}
+
+pub(super) fn safe_size(n: usize) -> [u8; 4] {
+    [21, 14, 7, 0].map(|s| (n >> s & 0x7f) as u8)
+}
+
+pub(super) fn head(h: Header, id: &[u8], flags: u16, size: usize) -> Result<Vec<u8>> {
+    if size >= 1 << if h.version == 2 { 24 } else { 28 } {
+        return Err("too much for one tag".into());
+    }
+    let plain = (size as u32).to_be_bytes();
+    Ok(match h.version {
+        2 => [id, &plain[1..]].concat(),
+        3 => [id, &plain, &flags.to_be_bytes()].concat(),
+        _ => [id, &safe_size(size), &flags.to_be_bytes()].concat(),
+    })
+}
+
+/// Add a new frame. `name` is the one of version 2.4.
+pub(super) fn put(out: &mut Vec<u8>, h: Header, name: &str, value: &[u8]) -> Result<()> {
+    let name = match h.version {
+        2 if name == "TDRC" => "TYE",
+        2 => OLD.iter().find(|(_, new)| *new == name).map_or(name, |(old, _)| *old),
+        _ => name,
+    };
+    if !h.unsynch {
+        out.extend(head(h, name.as_bytes(), 0, value.len())?);
+        out.extend(value);
+        return Ok(());
+    }
+    // the whole tag says that its frames are protected
+    let mut safe = Vec::with_capacity(value.len() + 16);
+    for (i, b) in value.iter().enumerate() {
+        safe.push(*b);
+        if *b == 0xff && value.get(i + 1).is_none_or(|n| *n == 0 || *n >= 0xe0) {
+            safe.push(0);
+        }
+    }
+    out.extend(head(h, name.as_bytes(), 2, safe.len())?);
+    out.extend(safe);
+    Ok(())
 }
 
 #[cfg(test)]

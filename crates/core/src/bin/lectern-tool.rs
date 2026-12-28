@@ -3,6 +3,9 @@
 //!     lectern-tool scan [FOLDER]            scan the library in the usual places (after adding FOLDER)
 //!     lectern-tool book PATH                what a scan would store for the book at PATH, as JSON
 //!     lectern-tool find FOLDER              the books found below FOLDER, as JSON
+//!     lectern-tool write PATH JSON          write details or a cover into a file: {fields, single, cover, mime}
+//!     lectern-tool covers TITLE AUTHOR      covers found online (LECTERN_COVER_SERVER: a stand-in), as JSON
+//!     lectern-tool best-cover TITLE AUTHOR  the one that would be taken without asking
 //!     lectern-tool rewrite                  read everything in the library and store it again unchanged
 //!     lectern-tool test-scan | test-open PATH   driven by tests/rust/rust_scanner.py
 use lectern_core::consts::Dirs;
@@ -99,6 +102,29 @@ fn main() -> Result<()> {
             let found = scanner.discover(folder, &mut vec![]);
             let found: Vec<Value> = found.iter().map(|c| book_json(&scanner.build_book(c))).collect();
             println!("{}", dumps(&Value::Array(found)));
+        }
+        ["write", path, change] => {
+            let change = loads(change)?;
+            let fields = change["fields"].as_object().into_iter().flatten();
+            let fields: Vec<(&str, String)> =
+                fields.map(|(k, v)| (k.as_str(), v.as_str().unwrap_or("").to_string())).collect();
+            let cover = change["cover"].as_str().map(std::fs::read).transpose()?;
+            let cover = cover.map(|d| (d, change["mime"].as_str().unwrap_or("image/jpeg").to_string()));
+            let single = change["single"] == json!(true);
+            lectern_core::tags::write(
+                path,
+                &lectern_core::tags::Change { fields: &fields, single, cover: cover.as_ref() },
+            )?;
+        }
+        ["covers", title, author] => {
+            let found = lectern_core::coversearch::search(title, author).map_err(|e| e.to_string())?;
+            let list =
+                found.iter().map(|f| json!([f.title, f.author, f.source.name(), f.thumb, f.full, f.square, f.score]));
+            println!("{}", dumps(&Value::Array(list.collect())));
+        }
+        ["best-cover", title, author] => {
+            let found = lectern_core::coversearch::best(title, author).map_err(|e| e.to_string())?;
+            println!("{}", dumps(&found.map_or(Value::Null, |f| json!([f.title, f.source.name(), f.score]))));
         }
         ["rewrite"] => {
             let db = Database::open(&dirs.db())?;

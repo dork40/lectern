@@ -15,6 +15,15 @@ pub fn image_ending(data: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// The type of a picture that can be shown.
+pub fn image_mime(data: &[u8]) -> Option<&'static str> {
+    Some(match image_ending(data)? {
+        ".jpg" => "image/jpeg",
+        ".png" => "image/png",
+        _ => "image/webp",
+    })
+}
+
 /// Keep a chosen cover, in place of the one chosen before. Its name has the time in it, so that a new picture is
 /// never taken for the old one.
 pub fn keep(dirs: &Dirs, book_path: &str, data: &[u8], time: u64) -> std::io::Result<PathBuf> {

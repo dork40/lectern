@@ -181,6 +181,7 @@ def main():
     m.mkdir()
     both = m / "Both lists.m4b"
     ff("-f", "lavfi", "-i", "sine=frequency=300:duration=8.4", "-i", marks, "-map_metadata", 1, "-map_chapters", 1, "-c:a", "aac", both)
+    ff("-i", both, "-c", "copy", "-movflags", "+faststart", m / "Index first.m4b")
     marks.unlink()
     whole = both.read_bytes()
     (m / "Track only.m4b").write_bytes(whole.replace(b"chpl", b"xhpl"))

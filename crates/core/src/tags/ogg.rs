@@ -2,16 +2,16 @@
 use super::vorbis::Comments;
 use super::{Raw, Result, Source};
 
-struct Page {
+pub(super) struct Page {
     flags: u8,
     position: i64,
-    serial: u32,
-    sequence: u32,
+    pub serial: u32,
+    pub sequence: u32,
     /// Place and length of each packet or part of one.
-    packets: Vec<(u64, usize)>,
+    pub packets: Vec<(u64, usize)>,
     /// The last packet ends on this page.
-    complete: bool,
-    end: u64,
+    pub complete: bool,
+    pub end: u64,
 }
 
 impl Page {
@@ -19,7 +19,7 @@ impl Page {
         self.flags & 1 != 0
     }
 
-    fn first(&self) -> bool {
+    pub fn first(&self) -> bool {
         self.flags & 2 != 0
     }
 
@@ -28,7 +28,7 @@ impl Page {
     }
 }
 
-fn page(src: &mut Source, pos: u64) -> Result<Page> {
+pub(super) fn page(src: &mut Source, pos: u64) -> Result<Page> {
     let h = src.exact(pos, 27)?;
     if &h[..4] != b"OggS" || h[4] != 0 {
         return Err("not an Ogg page".into());
@@ -58,7 +58,7 @@ fn page(src: &mut Source, pos: u64) -> Result<Page> {
 }
 
 /// The first page whose first packet starts like this.
-fn starting_with(src: &mut Source, mut pos: u64, what: &[u8], serial: Option<u32>) -> Result<Page> {
+pub(super) fn starting_with(src: &mut Source, mut pos: u64, what: &[u8], serial: Option<u32>) -> Result<Page> {
     loop {
         let p = page(src, pos)?;
         let (at, n) = *p.packets.first().ok_or("an empty Ogg page")?;

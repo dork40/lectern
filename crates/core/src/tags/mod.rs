@@ -12,6 +12,9 @@ mod mpeg;
 mod ogg;
 mod qtchapters;
 mod vorbis;
+mod write;
+
+pub use write::{Change, write};
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -138,15 +141,18 @@ fn detect(path: &str, head: &[u8]) -> Option<Format> {
 pub fn read(path: &str) -> Result<Raw> {
     let mut src = Source::open(path)?;
     let head = src.read(0, 128)?.to_vec();
-    match detect(path, &head) {
-        Some(Format::Mp3) => mpeg::read(&mut src),
-        Some(Format::Mp4) => mp4::read(&mut src),
-        Some(Format::Flac) => flac::read(&mut src),
-        Some(Format::OggOpus) => ogg::read(&mut src, true),
-        Some(Format::OggVorbis) => ogg::read(&mut src, false),
-        Some(Format::OggFlac) => ogg::read_flac(&mut src),
-        Some(other) => Err(format!("{other:?} files aren't supported").into()),
-        None => Ok(Raw::default()),
+    detect(path, &head).map_or_else(|| Ok(Raw::default()), |f| read_as(&mut src, f))
+}
+
+fn read_as(src: &mut Source, format: Format) -> Result<Raw> {
+    match format {
+        Format::Mp3 => mpeg::read(src),
+        Format::Mp4 => mp4::read(src),
+        Format::Flac => flac::read(src),
+        Format::OggOpus => ogg::read(src, true),
+        Format::OggVorbis => ogg::read(src, false),
+        Format::OggFlac => ogg::read_flac(src),
+        other => Err(format!("{other:?} files aren't supported").into()),
     }
 }
 

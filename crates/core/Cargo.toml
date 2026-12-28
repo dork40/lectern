@@ -25,6 +25,8 @@ rusqlite = "0.44"
 # arbitrary_precision and preserve_order: values this version doesn't know go back into the file as they were
 serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }
 sha1 = "0.11"
+unicode-normalization = "0.1"
+ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
 
 [target.'cfg(windows)'.dependencies]
 rusqlite = { version = "0.44", features = ["bundled"] }

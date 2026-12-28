@@ -459,7 +459,9 @@ def find_local_cover(directory, stem=None, exclusive=True):
     conventional cover name are accepted.
     """
     try:
-        images = [p for p in Path(directory).iterdir() if p.is_file() and p.suffix.lower() in IMAGE_EXTS]
+        # the ending first, by name: this runs once per book, and a folder may hold thousands
+        images = [p for n in os.listdir(directory) if os.path.splitext(n)[1].lower() in IMAGE_EXTS
+                  and (p := Path(directory, n)).is_file()]
     except OSError:
         return None
     if not images:

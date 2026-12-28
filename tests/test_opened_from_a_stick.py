@@ -145,26 +145,29 @@ def test_library_from_an_older_version(lib, stick):  # noqa: F811
     assert_kept(lib, lib.scan()[str(winter)], old_id)
 
 
-def test_deleted_on_the_stick_or_the_computer_is_deleted(lib, stick):  # noqa: F811
-    listened_to(lib, stick.path / "Winter.mp3")
+def test_deleted_on_the_stick_or_the_computer_leaves_the_library(lib, stick):  # noqa: F811
+    old_id = listened_to(lib, stick.path / "Winter.mp3")
     listened_to(lib, lib.tmp / "Downloads" / "Summer.mp3", 600)
     lib.scan()
     (stick.path / "Winter.mp3").unlink()
     shutil.rmtree(lib.tmp / "Downloads")
     assert lib.scan() == {}
-    assert (rows(lib), lib.stats["removed"]) == (0, 2)
-    assert not lib.db.get_setting("opened_from")
+    assert lib.stats["removed"] == 2
+    assert lib.scan() == {}
+    assert lib.stats["removed"] == 0
+    (stick.path / "Winter.mp3").write_bytes(b"x" * 5000)     # restored from a backup
+    books = lib.scan()
+    assert list(books) == [str(stick.path / "Winter.mp3")]
+    assert (books[str(stick.path / "Winter.mp3")].id, books[str(stick.path / "Winter.mp3")].position) == (old_id, 321.0)
 
 
-def test_deleted_while_unplugged_is_deleted_once_the_stick_is_back(lib, stick):  # noqa: F811
+def test_deleted_while_unplugged_does_not_come_back_with_the_stick(lib, stick):  # noqa: F811
     listened_to(lib, stick.path / "Winter.mp3")
     stick.unplug()
     lib.scan()
-    assert rows(lib) == 1
     (stick.away / "Winter.mp3").unlink()
     stick.plug_in()
     assert lib.scan() == {}
-    assert rows(lib) == 0
 
 
 def test_never_listened_to_is_not_kept(lib, stick):  # noqa: F811

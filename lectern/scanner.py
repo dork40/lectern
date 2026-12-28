@@ -596,7 +596,7 @@ class Scanner(GObject.Object):
         try:
             load_album_cache()
             roots = self.db.folders()
-            gone, away = self._opened(roots, stats)
+            gone = self._opened(roots, stats)
             for stale in set(self.db.roots()) - set(roots) - {OPENED_ROOT}:
                 stats["removed"] += self.db.hide_books(stale)
             self._seen = set()
@@ -610,7 +610,7 @@ class Scanner(GObject.Object):
                 self.db.set_setting("mounts", sorted(self._mounts))
             if self._folder_ids != ids:
                 self.db.set_setting("folder_ids", self._folder_ids)
-            self._settle_gone(gone, self._renamed(roots), stats, away)
+            self._settle_gone(gone, self._renamed(roots), stats)
             self._forget_drives()
             save_album_cache(keep=self._seen)
         except Exception:  # noqa: BLE001
@@ -620,14 +620,13 @@ class Scanner(GObject.Object):
 
     def _opened(self, roots, stats):
         """Books opened directly ("Open With") have no library folder. Returns the ids of those whose
-        files are gone, and which of them are only on a drive that isn't there: they leave the library
-        too, but come back with it."""
+        files are gone, deleted or on a drive that isn't there. They come back with their files."""
         drives = self.db.get_setting(OPENED_FROM) or {}
         shown = self.db.known_books(OPENED_ROOT)
         hidden = {path: v for path, v in self.db.known_books(REMOVED_ROOT).items()
                   if path in drives and not any(_inside(path, r) for r in roots)}
         files = {**self.db.files(OPENED_ROOT), **self.db.files(REMOVED_ROOT)}
-        gone, away, notes = set(), set(), {}
+        gone, notes = set(), {}
         for path, (book_id, _) in {**shown, **hidden}.items():
             place, drive = path.split("::")[0], drives.get(path)
             before, now = _drive_is_here(drive, place), drive_of(place)
@@ -637,16 +636,14 @@ class Scanner(GObject.Object):
             elif there and drive and not before:        # the empty folder the drive is mounted on
                 there = False
             if there is False:
-                if not (before and _drive_is_here(drive, place)):
-                    away.add(book_id)
-                    notes[path] = drive
-                if path in shown or book_id not in away:
+                notes[path] = drive
+                if path in shown:
                     gone.add(book_id)
             elif there and path in hidden:
                 self.db.show(book_id, OPENED_ROOT)
                 stats["updated"] += 1
         self.db.update_setting(OPENED_FROM, notes)
-        return gone, away
+        return gone
 
     def _forget_drives(self):
         noted = self.db.get_setting(OPENED_FROM)
@@ -664,6 +661,9 @@ class Scanner(GObject.Object):
             os.path.exists(os.path.join(m, "."))    # wakes a drive that is mounted on demand
         mounted = mounts_in(root)
         candidates = discover(root, unreadable)
+        if not os.path.isdir(root):
+            log.warning("library folder %s went away during the scan; keeping its books", root)
+            return set()
         mounted_since = mounts_in(root)
         self._mounts |= mounted | mounted_since
         # not mounted all the time: the walk may have seen the empty folder below
@@ -752,11 +752,13 @@ class Scanner(GObject.Object):
         return {book_id for r in roots if self._folder_ids.get(r) in there and not os.path.isdir(r)
                 for book_id, _ in self.db.known_books(r).values()}
 
-    def _settle_gone(self, gone, renamed, stats, away_drive=frozenset()):
-        """Books whose files are no longer where they were: moved, or really deleted. Decided after
+    def _settle_gone(self, gone, renamed, stats):
+        """Books whose files are no longer where they were: moved, or not there any more. Decided after
         every folder has been scanned, because a book may have moved from one to another. Books of
-        renamed and removed library folders are looked for as well, but never deleted here; those in
-        ``away_drive`` are hidden."""
+        renamed and removed library folders are looked for as well.
+
+        A book that isn't found leaves the library, but what the listener left in it is kept: there
+        is no telling a deleted book from one on a drive that nobody noted, or that was swapped."""
         waiting = renamed | {i for i, _ in self.db.known_books(REMOVED_ROOT).values()}
         if not gone and not waiting:
             return
@@ -764,13 +766,13 @@ class Scanner(GObject.Object):
         away = gone | waiting
         places = {fp: {i: p for i, p in found.items() if i not in away}
                   for fp, found in self.db.untouched().items()}
-        books, deleted = self.db.fingerprints(), []
+        books, missing = self.db.fingerprints(), []
         for old_id in [i for i in books if i in gone] + [i for i in books if i in waiting - gone]:
             path, fp = books[old_id]
             new = places.get(fp)
             if not new:
                 if old_id in gone:
-                    deleted.append(old_id)
+                    missing.append(old_id)
                 continue
             # of several copies the one that is called the same
             new_id = max(new, key=lambda i: (_same_ending(path, new[i]), i))
@@ -780,9 +782,8 @@ class Scanner(GObject.Object):
             if new_id in stats["added"]:
                 stats["added"].remove(new_id)
             stats["updated"] += 1
-        self.db.hide([i for i in deleted if i in away_drive])
-        self.db.delete_books([i for i in deleted if i not in away_drive])
-        stats["removed"] += len(deleted)
+        self.db.hide(missing)
+        stats["removed"] += len(missing)
 
     def _done(self, stats):
         log.info("scan finished: %d added, %d updated, %d removed",

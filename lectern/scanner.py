@@ -14,7 +14,7 @@ from gi.repository import Gio, GLib, GObject
 
 from . import metadata
 from .const import AUDIO_EXTS, CACHE_DIR, COVER_CACHE
-from .db import REMOVED_ROOT
+from .db import REMOVED_ROOT, USER_COVER_SOURCES
 from .models import Chapter, Track
 from .util import natural_key
 
@@ -31,11 +31,18 @@ class Candidate:
     root: str = ""
     exclusive_dir: bool = True        # folder holds only this book (for local cover lookup)
     chapters_file: str | None = None  # text file with the chapters of a single-file book
+    images: dict | None = None        # metadata.images_in of its folder, if listed already
 
     @property
     def signature(self):
         """Changes when anything the book is built from does."""
         return signature(self.files + ([self.chapters_file] if self.chapters_file else []))
+
+    def local_cover(self):
+        """The image beside the book that is its cover, or None."""
+        folder = os.path.dirname(self.files[0]) if self.kind == "file" else self.path.split("::")[0]
+        stem = None if self.kind == "folder" else Path(self.path).stem
+        return metadata.find_local_cover(folder, stem, self.exclusive_dir, self.images)
 
 
 def _audio_in(directory, names):
@@ -171,7 +178,7 @@ def discover(root):
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         dirnames[:] = sorted((d for d in dirnames if not d.startswith(".")), key=natural_key)
         audio = _audio_in(dirpath, filenames)
-        beside = {dirpath: metadata.chapters_files(filenames)}
+        beside, names = {dirpath: metadata.chapters_files(filenames)}, {dirpath: filenames}
 
         # Merge disc subfolders into this folder's book.
         disc_files = []
@@ -184,7 +191,7 @@ def discover(root):
                     continue
                 sub_audio = _audio_in(sub, sub_names)
                 if sub_audio:
-                    beside[sub] = metadata.chapters_files(sub_names)
+                    beside[sub], names[sub] = metadata.chapters_files(sub_names), sub_names
                     disc_files += [os.path.join(sub, n) for n in sub_audio]
                     dirnames.remove(d)
         files = [os.path.join(dirpath, n) for n in audio]
@@ -201,15 +208,19 @@ def discover(root):
         is_root = os.path.normpath(dirpath) == os.path.normpath(root)
         alone = len(groups) == 1 and not is_root
         folder_groups = [g for g in groups if len(g) > 1]
+        # one disc folder with a single file: the images are in there
+        images = {d: metadata.images_in(d, names[d])
+                  for d in {os.path.dirname(g[0]) if len(g) == 1 else dirpath for g in groups}}
         for g in groups:
             if len(g) == 1:
                 exclusive = alone and not dirnames
                 side = metadata.find_chapters_file(g[0], exclusive, beside[os.path.dirname(g[0])])
-                out.append(Candidate(g[0], "file", g, root, exclusive_dir=exclusive, chapters_file=side))
+                out.append(Candidate(g[0], "file", g, root, exclusive_dir=exclusive, chapters_file=side,
+                                     images=images[os.path.dirname(g[0])]))
             else:
                 # A second multi-file book in the same folder needs a distinct identity.
                 path = dirpath if g is folder_groups[0] else f"{dirpath}::{album_of(g[0]) or len(out)}"
-                out.append(Candidate(path, "folder", g, root, exclusive_dir=alone))
+                out.append(Candidate(path, "folder", g, root, exclusive_dir=alone, images=images[dirpath]))
     return out
 
 
@@ -355,9 +366,7 @@ def _keep_first_cover(infos):
 
 
 def _find_cover(c, infos):
-    folder = os.path.dirname(c.files[0]) if c.kind == "file" else c.path.split("::")[0]
-    stem = None if c.kind == "folder" else Path(c.path).stem
-    local = metadata.find_local_cover(folder, stem=stem, exclusive=c.exclusive_dir)
+    local = c.local_cover()
     if local:
         return {"cover_path": local, "cover_source": "local"}
     for i in infos:
@@ -517,13 +526,14 @@ class Scanner(GObject.Object):
         if seen is not None:
             for c in candidates:
                 seen.update(c.files)
+        covers = self.db.covers(root)
         found = set()
         total = len(candidates)
         todo = []
         for n, c in enumerate(candidates, 1):
             found.add(c.path)
             old = known.get(c.path)
-            if old and not full and old[1] == c.signature:
+            if old and self._cover_is_current(c, old[0], covers, stats) and not full and old[1] == c.signature:
                 self._progress(n, total)
                 continue
             todo.append((n, c, old))
@@ -546,6 +556,21 @@ class Scanner(GObject.Object):
 
         _info_cache.clear()     # only reuse reads within one scan
         return {i for path, (i, _) in known.items() if path not in found}
+
+    def _cover_is_current(self, c, book_id, covers, stats):
+        """Look for a new or removed image beside a known book. False if the book has to be read
+        again, because it may have a cover inside."""
+        path, source = covers.get(book_id, (None, None))
+        if source in USER_COVER_SOURCES:
+            return True
+        local = c.local_cover()
+        if local and local != path:
+            self.db.set_cover(book_id, local, "local")
+            stats["updated"] += 1
+        elif not local and source == "local":
+            self.db.set_cover(book_id, None, None)
+            return False
+        return True
 
     def _renamed(self, roots):
         """Ids of the books in library folders that are now another library folder. A folder that is

@@ -198,6 +198,11 @@ class Database:
         return {r["path"]: (r["id"], r["signature"])
                 for r in self._query("SELECT id, path, signature FROM books WHERE root=?", (str(root),))}
 
+    def covers(self, root):
+        """{id: (cover path, source)} for books scanned from ``root``."""
+        return {r["id"]: (r["cover_path"], r["cover_source"]) for r in self._query(
+            "SELECT id, cover_path, cover_source FROM books WHERE root=?", (str(root),))}
+
     def roots(self):
         """Where the books in the library come from."""
         return [r["root"] for r in self._query("SELECT DISTINCT root FROM books WHERE root IS NOT ?",

@@ -215,7 +215,7 @@ fn get(url: &str) -> Result<Vec<u8>, Error> {
     answer.body_mut().with_config().limit(50 << 20).read_to_vec().map_err(|e| Error::Offline(e.to_string()))
 }
 
-fn query(items: &[(&str, &str)]) -> String {
+pub(crate) fn query(items: &[(&str, &str)]) -> String {
     let encode = |t: &str| -> String {
         t.bytes()
             .map(|b| match b {

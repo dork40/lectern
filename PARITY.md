@@ -193,3 +193,10 @@ two rounds each.
 | Memory (PSS) while nothing plays | 199 MB | 168 and 167 MB |
 
 The made-up files are short, so a first scan of real books takes longer in both.
+
+## Looks
+
+`tests/rust/compare_look.sh` takes six pictures in four window sizes with both versions. All are the same to the pixel
+except Now Playing (no Play On button yet) and at times Preferences at 380x700: in these test pictures the page is
+sometimes empty, in both versions (5 of 8 tries with Python, 4 of 8 with Rust). Whether this can happen on a real
+screen is not known yet.

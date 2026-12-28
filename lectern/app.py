@@ -188,6 +188,9 @@ class Application(Adw.Application):
             if book is None:
                 self.toast("Lectern can't play that file")
                 return
+            loaded = self.player.book
+            if loaded and loaded.id == book.id and loaded.path != book.path:
+                self._follow_files(book)        # known, but moved since the last scan
             self.emit("library-changed")
             self.play_book(book)
             self.window.open_now_playing()
@@ -348,9 +351,7 @@ class Application(Adw.Application):
                 self.player.unload()
             elif fresh.path != playing.path:
                 # moved while loaded: the open file plays on, the next one is looked up in the new place
-                playing.path, playing.kind, playing.tracks = fresh.path, fresh.kind, fresh.tracks
-                playing.cover_path = fresh.cover_path
-                self.player.emit("book-changed")
+                self._follow_files(fresh)
             elif fresh.tracks == playing.tracks and fresh.chapters != playing.chapters:
                 # a chapters file was added, changed or removed: same audio, other chapters
                 playing.chapters = fresh.chapters
@@ -364,6 +365,12 @@ class Application(Adw.Application):
         n = len(stats["added"])
         if n:
             self.toast(f"Added {n} book{'s' if n != 1 else ''} to your library")
+
+    def _follow_files(self, fresh):
+        playing = self.player.book
+        playing.path, playing.kind, playing.tracks = fresh.path, fresh.kind, fresh.tracks
+        playing.cover_path = fresh.cover_path
+        self.player.emit("book-changed")
 
     def _on_cover_found(self, _fetcher, book_id, path):
         if self.db.cover_source(book_id):  # the user picked one in the meantime

@@ -527,31 +527,55 @@ def candidate_for(path, roots):
     return Candidate(path, "file", [path], root or directory, exclusive_dir=False)
 
 
+def _files_gone(path, root, drives, mounts):
+    """True if a book is no longer in its place, and not only because a drive isn't there."""
+    place = path.split("::")[0]
+    if _exists(place) is not False:
+        return False
+    if root == OPENED_ROOT:
+        return _drive_is_here(drives.get(path), place)
+    return os.path.isdir(root) and not any(_inside(place, m) and m not in mounts_in(m) for m in mounts)
+
+
 def open_book(db, path):
     """The id of the book a file or folder opened from outside belongs to, imported if needed, or None."""
     roots = db.folders()
     c = candidate_for(path, roots)
     if c is None:
         return None
-    book = next((b for b in db.all_books() if b.path == c.path), None)
+    books = db.all_books()
+    # a disc folder, or the second book of a folder, is known under another path
+    book = next((b for b in books if b.path == c.path), None)
+    if book is None or not {t.path for t in book.tracks}.issuperset(c.files):
+        book = next((b for b in books if {t.path for t in b.tracks}.issuperset(c.files)), book)
     if book:
-        return book.id
+        return _instead_of_a_gone_one(db, book.id, roots)
     data = build_book(c)
     outside = not any(c.path.startswith(r.rstrip("/") + "/") for r in roots)
     if outside:
         data["root"] = OPENED_ROOT
-    hidden = {i: p for p, (i, _) in db.known_books(REMOVED_ROOT).items()}
     book_id = db.upsert_book(data)      # a hidden one with this path is back now
     if outside:
         db.update_setting(OPENED_FROM, {c.path: drive_of(c.path)})
-    if book_id not in hidden:
-        # the same stick may be mounted under another name
-        same = [i for i, (_, fp) in db.fingerprints().items() if i in hidden and fp == data["fingerprint"]]
-        if same:
-            old_id = max(same, key=lambda i: _same_ending(c.path, hidden[i]))
-            db.adopt(old_id, book_id)
-            return old_id
-    return book_id
+    return _instead_of_a_gone_one(db, book_id, roots)
+
+
+def _instead_of_a_gone_one(db, book_id, roots):
+    """A book opened for the first time may be a known one that was moved or renamed since the last
+    scan, or on a stick that is mounted under another name now. Returns the id of the one that stays."""
+    books = db.fingerprints()
+    path, fp = books[book_id]
+    if book_id not in db.untouched().get(fp, ()):
+        return book_id
+    drives, mounts = db.get_setting(OPENED_FROM) or {}, db.get_setting("mounts") or []
+    where = {i: r for r in (*roots, OPENED_ROOT, REMOVED_ROOT) for i, _ in db.known_books(r).values()}
+    same = [i for i, (p, f) in books.items() if f == fp and i != book_id and i in where
+            and (where[i] == REMOVED_ROOT or _files_gone(p, where[i], drives, mounts))]
+    if not same:
+        return book_id
+    old_id = max(same, key=lambda i: _same_ending(path, books[i][0]))
+    db.adopt(old_id, book_id)
+    return old_id
 
 
 class Scanner(GObject.Object):
@@ -620,14 +644,14 @@ class Scanner(GObject.Object):
         GLib.idle_add(self._done, stats)
 
     def _opened(self, roots, stats):
-        """Books opened directly ("Open With") have no library folder. Returns the ids of those whose
-        files are gone, deleted or on a drive that isn't there. They come back with their files."""
+        """Books opened directly ("Open With") have no library folder. Returns {id: path} of those
+        whose files are gone, deleted or on a drive that isn't there. They come back with their files."""
         drives = self.db.get_setting(OPENED_FROM) or {}
         shown = self.db.known_books(OPENED_ROOT)
         hidden = {path: v for path, v in self.db.known_books(REMOVED_ROOT).items()
                   if path in drives and not any(_inside(path, r) for r in roots)}
         files = {**self.db.files(OPENED_ROOT), **self.db.files(REMOVED_ROOT)}
-        gone, notes = set(), {}
+        gone, notes = {}, {}
         for path, (book_id, _) in {**shown, **hidden}.items():
             place, drive = path.split("::")[0], drives.get(path)
             before, now = _drive_is_here(drive, place), drive_of(place)
@@ -639,7 +663,7 @@ class Scanner(GObject.Object):
             if there is False:
                 notes[path] = drive
                 if path in shown:
-                    gone.add(book_id)
+                    gone[book_id] = path
             elif there and path in hidden:
                 self.db.show(book_id, OPENED_ROOT)
                 stats["updated"] += 1
@@ -653,10 +677,10 @@ class Scanner(GObject.Object):
             self.db.update_setting(OPENED_FROM, {}, drop=set(noted) - set(books))
 
     def _scan_root(self, root, full, stats):
-        """Import new and changed books; returns the ids of books that are no longer there."""
+        """Import new and changed books; returns {id: path} of the books that are no longer there."""
         if not os.path.isdir(root):
             log.warning("library folder %s is not available; keeping its books", root)
-            return set()
+            return {}
         unreadable = []
         for m in self._mounts:
             os.path.exists(os.path.join(m, "."))    # wakes a drive that is mounted on demand
@@ -664,7 +688,7 @@ class Scanner(GObject.Object):
         candidates = discover(root, unreadable)
         if not os.path.isdir(root):
             log.warning("library folder %s went away during the scan; keeping its books", root)
-            return set()
+            return {}
         mounted_since = mounts_in(root)
         self._mounts |= mounted | mounted_since
         # not mounted all the time: the walk may have seen the empty folder below
@@ -675,7 +699,7 @@ class Scanner(GObject.Object):
         elif known and not (_readable(root) and self._folder_ids.get(root) == folder_id(root)):
             # an unreadable network folder, or the empty folder a drive is usually mounted on
             log.warning("library folder %s is empty and not the one seen before; keeping its books", root)
-            return set()
+            return {}
         held = self._held(root, candidates, unmounted | set(unreadable))
         held_files = {f for files in held.values() for f in files}
         # a mount folder that isn't one any more and misses no book is an ordinary folder
@@ -725,7 +749,7 @@ class Scanner(GObject.Object):
             self._progress(n, total)
 
         _info_cache.clear()     # only reuse reads within one scan
-        return {i for path, (i, _) in known.items() if path not in found and path not in held}
+        return {i: path for path, (i, _) in known.items() if path not in found and path not in held}
 
     def _note_shrunk(self, book_id, fingerprint, before, now):
         """A file manager may move a book to another drive file by file, and a scan in between sees it
@@ -778,16 +802,19 @@ class Scanner(GObject.Object):
 
         A book that isn't found leaves the library, but what the listener left in it is kept: there
         is no telling a deleted book from one on a drive that nobody noted, or that was swapped."""
+        books = self.db.fingerprints()
         waiting = renamed | {i for i, _ in self.db.known_books(REMOVED_ROOT).values()}
         shrunk = self.db.get_setting(SHRUNK) or {}
+        # opened from the file manager in its new place while the scan was running
+        gone = {i: p for i, p in gone.items() if books.get(i, (None,))[0] == p}
         if not gone and not waiting:
             return
         # the same audio in another place, not listened to or edited there yet
-        away = gone | waiting
+        away = waiting.union(gone)
         places = {fp: {i: p for i, p in found.items() if i not in away}
                   for fp, found in self.db.untouched().items()}
-        books, missing = self.db.fingerprints(), []
-        for old_id in [i for i in books if i in gone] + [i for i in books if i in waiting - gone]:
+        missing = []
+        for old_id in [i for i in books if i in gone] + [i for i in books if i in waiting and i not in gone]:
             path, fp = books[old_id]
             new = places.get(shrunk.get(str(old_id), ""))
             if new:

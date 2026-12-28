@@ -1,0 +1,40 @@
+[package]
+name = "lectern"
+description = "A calm audiobook player for Linux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "lectern"
+path = "src/main.rs"
+
+[[test]]
+name = "window"
+harness = false
+
+[dependencies]
+adw = { package = "libadwaita", version = "0.9", features = ["v1_8"] }
+async-channel = "2"
+gst = { package = "gstreamer", version = "0.25" }
+gtk = { package = "gtk4", version = "0.11", features = ["v4_18"] }
+lectern-core = { path = "../core" }
+log = { version = "0.4", features = ["std"] }
+pangocairo = "0.22"
+serde_json = "1"
+sha1 = "0.11"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+
+[target.'cfg(unix)'.dependencies]
+glib-unix = "0.22"
+
+[build-dependencies]
+glib-build-tools = "0.22"
+
+[dev-dependencies]
+tempfile = "3"

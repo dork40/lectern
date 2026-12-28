@@ -19,6 +19,7 @@ base64 = "0.23"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 flate2 = "1"
 log = { version = "0.4", features = ["std"] }
+md-5 = "0.11"
 regex = "1"
 rusqlite = "0.44"
 # arbitrary_precision and preserve_order: values this version doesn't know go back into the file as they were

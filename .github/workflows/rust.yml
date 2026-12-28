@@ -4,7 +4,7 @@ on:
     branches: [main]
   pull_request:
 jobs:
-  rust:
+  core:
     runs-on: ubuntu-24.04
     env:
       CARGO_TERM_COLOR: never
@@ -20,10 +20,10 @@ jobs:
       - name: Rust
         run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
-      - run: cargo build
+      - run: cargo fmt --all --check
+      - run: cargo clippy -p lectern-core --all-targets -- -D warnings
+      - run: cargo test -p lectern-core
+      - run: cargo build -p lectern-core
       - name: The Python scanner tests against the Rust scanner
         run: tests/rust/run_scanner_tests.sh
       - name: The same results as the Python version
@@ -33,3 +33,22 @@ jobs:
           python3 tests/rust/compare.py settings --show
       - name: PARITY.md names real tests
         run: python3 scripts/parity.py
+
+  window:
+    # needs libadwaita 1.8, as the Python version does for its shortcuts window
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    env:
+      CARGO_TERM_COLOR: never
+    steps:
+      - name: System deps
+        run: |
+          pacman -Syu --noconfirm --needed base-devel git rust gtk4 libadwaita gst-plugins-base gst-plugins-good \
+            gst-plugins-bad gst-libav swh-plugins xorg-server-xvfb xorg-xauth ffmpeg python dbus ttf-dejavu \
+            adwaita-icon-theme
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+      - name: Window tests
+        run: tests/rust/run_window_tests.sh

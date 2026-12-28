@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Render README screenshots headlessly (GTK Broadway backend) from a synthetic
 # library in a throwaway XDG sandbox. Usage: scripts/screenshots.sh [out-dir]
+# LECTERN_BIN=path/of/the/program takes the pictures with the Rust version.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=$(realpath -m "${1:-docs/screenshots}")
@@ -13,6 +14,8 @@ export XDG_DATA_DIRS=$HOME/.local/share:/usr/local/share:/usr/share   # keep the
 export GDK_BACKEND=broadway BROADWAY_DISPLAY=:9 LECTERN_AUDIO_SINK="fakesink"
 PY=${PYTHON:-python3}
 [ -x .venv/bin/python ] && PY=.venv/bin/python
+app=("$PY" -m lectern)
+[ -n "${LECTERN_BIN:-}" ] && app=("$LECTERN_BIN")
 
 gtk4-broadwayd :9 >/dev/null 2>&1 & broadway=$!
 scripts/make-sample-library.sh "$work/books" >/dev/null
@@ -38,7 +41,7 @@ db.set_setting("last_book", ids["The Quiet Orbit"])
 PYEOF
 
 shot() {  # shot <view> <file>
-  LECTERN_VIEW=$1 LECTERN_SCREENSHOT="$out/$2" LECTERN_DELAY=2500 timeout 60 "$PY" -m lectern 2>/dev/null || true
+  LECTERN_VIEW=$1 LECTERN_SCREENSHOT="$out/$2" LECTERN_DELAY=2500 timeout 60 "${app[@]}" 2>/dev/null || true
   echo "  $out/$2"
 }
 echo "Writing screenshots:"
@@ -46,3 +49,5 @@ shot library library.png
 shot nowplaying now-playing.png
 shot book:Quiet book.png
 shot sleep sleep-timer.png
+shot stats stats.png
+shot prefs preferences.png

@@ -1,6 +1,7 @@
 //! Everything of Lectern that needs neither a window nor sound.
 pub mod color;
 pub mod consts;
+pub mod covers;
 pub mod db;
 pub mod drives;
 pub mod effects;

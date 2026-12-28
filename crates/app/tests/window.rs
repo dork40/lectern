@@ -45,6 +45,8 @@ tests!(
     nothing_is_drawn_when_nothing_changes,
     fits_narrow_and_low_windows,
     goes_back_after_a_long_break,
+    details_and_cover,
+    settings_from_the_dialogs,
 );
 
 fn main() {
@@ -225,9 +227,14 @@ fn goes_on_with_the_next_file() {
         let b = find(&app.db, "Lantern Keeper");
         assert_eq!(b.tracks.len(), 4);
         app.set_rate(1.5);
-        app.play_book(&b, Some(23.0), true);
+        app.play_book(&b, Some(21.0), true);
+        until("the sound", || app.player.position() > 21.3).await;
+        let (from, start) = (app.player.position(), Instant::now());
         until("the second file", || app.player.position() > 26.5).await;
         assert!(app.player.position() < 29.0 && app.player.playing());
+        // silence between the files would make this longer
+        let (time, sound) = (start.elapsed().as_secs_f64(), (app.player.position() - from) / 1.5);
+        assert!(near(time, sound, 0.35), "{sound} s of the book took {time} s");
         assert_eq!(app.player.chapter_index(), Some(1));
         app.player.seek(74.0);
         until("the last file", || app.player.position() > 75.5).await;
@@ -305,7 +312,18 @@ fn keyboard() {
         w.library.focus_search();
         pause(300).await;
         assert!(!press(gdk::Key::space, none) && !press(gdk::Key::Left, none));
-        for (action, keys) in [("app.quit", "<Control>q"), ("app.rescan", "F5"), ("win.search", "<Control>f")] {
+        for (action, keys) in [
+            ("app.quit", "<Control>q"),
+            ("app.rescan", "F5"),
+            ("app.rescan", "<Control>r"),
+            ("win.search", "<Control>f"),
+            ("app.add-bookmark", "<Control>d"),
+            ("app.undo-jump", "<Control>z"),
+            ("app.sleep-timer", "<Control>t"),
+            ("app.screen-off", "<Control>b"),
+            ("app.preferences", "<Control>comma"),
+            ("app.shortcuts", "<Control>question"),
+        ] {
             assert!(app.gtk.accels_for_action(action).iter().any(|k| k == keys), "{action}");
         }
         for name in ["preferences", "shortcuts", "about", "stats", "sleep-timer"] {
@@ -696,6 +714,91 @@ fn fits_narrow_and_low_windows() {
         assert!(cover.x() + cover.width() < play.x(), "the cover is beside the controls");
         assert!(inside(w.now_playing.play.upcast_ref()));
     });
+}
+
+fn buttons(w: &impl IsA<gtk::Widget>, text: &str) -> gtk::Button {
+    let all = descendants(w.upcast_ref()).into_iter().filter_map(|w| w.downcast::<gtk::Button>().ok());
+    all.into_iter().find(|b| b.label().is_some_and(|l| l == text)).expect("the button")
+}
+
+fn details_and_cover() {
+    let db = scanned();
+    let b = find(&db, "Small Hours");
+    let keep = serde_json::Map::from_iter([("of a later version".to_string(), json!([1, 2.5]))]);
+    db.set_overrides(b.id, &keep).unwrap();
+    with_app(&[], move |app, w| async move {
+        app.play_book(&b, None, false);
+        lectern::ui::dialogs::edit_details(&app, &app.book(b.id).unwrap()).present(Some(&w.window));
+        until("the dialog", || w.window.visible_dialog().is_some()).await;
+        let dialog = w.window.visible_dialog().unwrap();
+        let rows = descendants(dialog.upcast_ref()).into_iter().filter_map(|w| w.downcast::<adw::EntryRow>().ok());
+        let rows: Vec<_> = rows.collect();
+        assert_eq!(rows[0].text(), "Small Hours");
+        rows[0].set_text("  Smaller Hours ");
+        rows[3].set_text("Nights");
+        buttons(&dialog, "Save").emit_clicked();
+        let now = app.book(b.id).unwrap();
+        assert_eq!(
+            (now.title.as_str(), now.series.as_str(), now.author.as_str()),
+            ("Smaller Hours", "Nights", "Penny Arden")
+        );
+        assert_eq!(now.overrides["of a later version"], json!([1, 2.5]));
+        assert_eq!(now.overrides.len(), 3, "only what was changed is stored");
+        assert_eq!(app.player.book().unwrap().title, "Smaller Hours");
+        app.scan(true);
+        until("the scan", || !app.scanning()).await;
+        assert_eq!(app.book(b.id).unwrap().title, "Smaller Hours");
+
+        let image = books().join("Jonah Pike/Harbor Lights/Book 2 - The Lantern Keeper/folder.jpg");
+        app.choose_cover(&b, &image);
+        let path = app.book(b.id).unwrap().cover_path.unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), std::fs::read(&image).unwrap());
+        assert_eq!(app.db.cover_source(b.id).unwrap().as_deref(), Some("user"));
+        w.open_now_playing();
+        until("the picture", || w.now_playing.cover.has_picture()).await;
+        app.scan(true);
+        until("the scan", || !app.scanning()).await;
+        assert_eq!(app.book(b.id).unwrap().cover_path, Some(path));
+    });
+}
+
+fn settings_from_the_dialogs() {
+    scanned();
+    with_app(&[], |app, w| async move {
+        assert!(!w.mini.root.is_mapped());
+        app.play_book(&find(&app.db, "Quiet Orbit"), Some(60.0), true);
+        until("the small player", || w.mini.root.is_mapped()).await;
+        w.show_sleep_timer();
+        until("the dialog", || w.window.visible_dialog().is_some()).await;
+        buttons(&w.window.visible_dialog().unwrap(), "15 min").emit_clicked();
+        assert!(near(app.sleep.remaining().unwrap(), 900.0, 1.0));
+        assert_eq!(app.setting("sleep_last"), json!({"mode": "duration", "seconds": 900, "minutes": 15}));
+        until("no dialog", || w.window.visible_dialog().is_none()).await;
+        w.show_preferences();
+        until("the dialog", || w.window.visible_dialog().is_some()).await;
+        let dialog = w.window.visible_dialog().unwrap();
+        let all = descendants(dialog.upcast_ref());
+        let spin = |t: &str| {
+            let mut rows = all.iter().filter_map(|w| w.downcast_ref::<adw::SpinRow>());
+            rows.find(|r| r.title() == t).unwrap().clone()
+        };
+        spin("Skip Back").set_value(45.0);
+        assert_eq!(app.setting("skip_back"), json!(45));
+        assert!(labels(&w.mini.root).iter().any(|l| l == "45"), "{:?}", labels(&w.mini.root));
+        let mut switches = all.iter().filter_map(|w| w.downcast_ref::<adw::SwitchRow>());
+        switches.find(|r| r.title() == "Fade Out").unwrap().set_active(false);
+        assert_eq!((app.setting("sleep_fade"), app.sleep_fade()), (json!(false), 0.0));
+        let theme = all.iter().find_map(|w| w.downcast_ref::<adw::ComboRow>()).unwrap();
+        theme.set_selected(3);
+        assert_eq!(app.text("theme"), "paper");
+        assert!(!adw::StyleManager::default().is_dark());
+        theme.set_selected(1);
+        assert!(adw::StyleManager::default().is_dark());
+        app.player.pause();
+    });
+    // stored as the Python version stores them
+    let db = db();
+    assert_eq!((db.setting("skip_back"), db.setting("theme")), (json!(45), json!("lectern")));
 }
 
 fn goes_back_after_a_long_break() {

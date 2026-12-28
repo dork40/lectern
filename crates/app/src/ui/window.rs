@@ -202,6 +202,21 @@ impl MainWindow {
         };
         add("play-book", |me, b| me.app.play_book(b, None, true));
         add("toggle-finished", |me, b| me.app.mark_finished(b, !b.finished));
+        add("edit-book", |me, b| dialogs::edit_details(&me.app, b).present(Some(&me.window)));
+        add("cover-from-file", |me, b| {
+            let images = gtk::FileFilter::new();
+            images.set_name(Some("Images"));
+            images.add_mime_type("image/*");
+            let filters = gio::ListStore::from_iter([images]);
+            let dialog = gtk::FileDialog::builder().title("Choose Cover Image").filters(&filters);
+            let dialog = dialog.initial_folder(&gio::File::for_path(b.folder())).build();
+            let (app, b) = (me.app.clone(), b.clone());
+            dialog.open(Some(&me.window), gio::Cancellable::NONE, move |file| {
+                if let Some(path) = file.ok().and_then(|f| f.path()) {
+                    app.choose_cover(&b, &path);
+                }
+            });
+        });
         add("reset-progress", |me, b| me.app.reset_progress(b));
         add("open-folder", |me, b| {
             let file = gio::File::for_path(if b.kind == Kind::File { &b.path } else { b.folder() });

@@ -17,17 +17,17 @@ Android does.
 
 | | What | Python | Rust | Proof, or what is missing |
 |---|---|---|---|---|
-| A1 | `lectern` opens the window; a second start brings the running window forward (application ID `io.github.dork40.Lectern`) | app.py | missing | |
-| A2 | `lectern FILE\|FOLDER` / Open With (`%F`): plays the book it belongs to, imports it if needed, opens Now Playing; “Lectern can't play that file” | app.py do_open | missing | |
-| A3 | GApplication options `--help`, `--gapplication-service`; nothing else on the command line | app.py main | missing | |
-| A4 | SIGTERM, SIGINT, SIGHUP: save the place, then quit | app.py _on_signal | missing | |
-| A5 | Last book is loaded, paused, at its place | app.py _restore_last_book | missing | |
-| A6 | Window closed while playing: keeps playing, one-time notification; opening again brings it back | app.py keep_playing_in_background | missing | |
-| A7 | Place saved every 3 s, on pause, seek while paused, book change and quit | app.py _autosave, save_progress | missing | |
-| A8 | `lectern.log` (1 MB, 3 old ones), `LECTERN_DEBUG` | log.py | missing | |
-| A9 | Test switches `LECTERN_NON_UNIQUE`, `LECTERN_AUDIO_SINK`, `LECTERN_SCREENSHOT`, `_VIEW`, `_DELAY`, `_FILTER`, `_QUERY`, `_FULLSCREEN` | window.py, player.py | missing | |
-| A10 | Window size and maximized kept, except on tiling desktops | window.py _save_geometry | missing | |
-| A11 | Start stops cleanly without a display | app.py do_shutdown | missing | |
+| A1 | `lectern` opens the window; a second start brings the running window forward (application ID `io.github.dork40.Lectern`) | app.py | partial | opens: every window test; a second start isn't tested |
+| A2 | `lectern FILE\|FOLDER` / Open With (`%F`): plays the book it belongs to, imports it if needed, opens Now Playing; “Lectern can't play that file” | app.py do_open | done | `file_from_outside`, `test_open_moved_book.py` through `rust_scanner.py`; the message for other files isn't tested |
+| A3 | GApplication options `--help`, `--gapplication-service`; nothing else on the command line | app.py main | partial | same GApplication options, not tested |
+| A4 | SIGTERM, SIGINT, SIGHUP: save the place, then quit | app.py _on_signal | done | `signal_saves_the_place` (SIGTERM; the other two go the same way) |
+| A5 | Last book is loaded, paused, at its place | app.py _restore_last_book | done | `plays_and_keeps_the_place` |
+| A6 | Window closed while playing: keeps playing, one-time notification; opening again brings it back | app.py keep_playing_in_background | done | `closed_window_goes_on_playing` |
+| A7 | Place saved every 3 s, on pause, seek while paused, book change and quit | app.py _autosave, save_progress | done | `plays_and_keeps_the_place` |
+| A8 | `lectern.log` (1 MB, 3 old ones), `LECTERN_DEBUG` | log.py | partial | written in the same form; changing to a new file at 1 MB isn't tested |
+| A9 | Test switches `LECTERN_NON_UNIQUE`, `LECTERN_AUDIO_SINK`, `LECTERN_SCREENSHOT`, `_VIEW`, `_DELAY`, `_FILTER`, `_QUERY`, `_FULLSCREEN` | window.py, player.py | done | `run_window_tests.sh`, `compare_look.sh` |
+| A10 | Window size and maximized kept, except on tiling desktops | window.py _save_geometry | partial | size: `closed_window_goes_on_playing`; maximized isn't tested |
+| A11 | Start stops cleanly without a display | app.py do_shutdown | partial | ends with GTK's message and code 1, tried by hand |
 
 ## Files that are read and written
 
@@ -36,12 +36,12 @@ Android does.
 | F1 | `$XDG_DATA_HOME/lectern/library.db`: tables books, progress, settings, bookmarks, listening, folders; WAL; `rate` column added to old files | db.py | done | `compare.py database`: every row and the schema stay; `a_scan_keeps_everything_from_the_listener` |
 | F2 | JSON inside the database written the way Python writes it (books.tracks, chapters, overrides, audio; settings.value) | db.py | done | `json_looks_like_pythons`, `unknown_values_come_back_unchanged`, `compare.py settings` |
 | F3 | Unknown tables, columns, settings and unknown keys in overrides/audio stay | new, asked for by dorki | done | `compare.py settings` with a later version's table, column, setting and keys; `a_scan_keeps_everything_from_the_listener` |
-| F4 | A database that can't be read is reported and left alone | new, asked for by dorki | partial | `a_file_that_is_no_library_is_left_alone`, `an_unreadable_setting_is_kept_beside_the_new_one`, `unreadable_books_stay_as_they_are`; the window doesn't say so yet |
+| F4 | A database that can't be read is reported and left alone | new, asked for by dorki | done | `unreadable_library_is_reported_and_left_alone`, `a_file_that_is_no_library_is_left_alone`, `an_unreadable_setting_is_kept_beside_the_new_one`, `unreadable_books_stay_as_they_are` |
 | F5 | `$XDG_CACHE_HOME/lectern/albums.json`: album tags of loose files | scanner.py | done | `compare.py settings` (nothing to do after the other version), `a_failed_write_leaves_the_old_file` |
 | F6 | `$XDG_CACHE_HOME/lectern/covers/<sha1>.jpg\|png` covers from inside audio files | scanner.py _find_cover | done | `compare.py library` compares every image, `test_embedded_cover_comes_back` |
-| F7 | `$XDG_CACHE_HOME/lectern/covers/<sha1>-<time>.jpg\|png\|webp` chosen and downloaded covers | covers.py save_to_cache | missing | |
-| F8 | `$XDG_CACHE_HOME/lectern/thumbs/<sha1>.png` | ui/cover.py _thumbnail | missing | |
-| F9 | `$XDG_STATE_HOME/lectern/jumps.log` | jumps.py write_log | missing | |
+| F7 | `$XDG_CACHE_HOME/lectern/covers/<sha1>-<time>.jpg\|png\|webp` chosen and downloaded covers | covers.py save_to_cache | partial | chosen ones: `a_chosen_cover_replaces_the_one_before`, `details_and_cover`; nothing is downloaded yet |
+| F8 | `$XDG_CACHE_HOME/lectern/thumbs/<sha1>.png` | ui/cover.py _thumbnail | partial | same names and format in the code; not compared by a test |
+| F9 | `$XDG_STATE_HOME/lectern/jumps.log` | jumps.py write_log | done | `log_stays_small` |
 | F10 | `$XDG_DATA_HOME/lectern/airplay-pairings.json`, `owntone/` | airplay.py | missing | |
 | F11 | Going back to Python after using Rust, and the other way round: nothing lost | new, asked for by dorki | done | `compare.py database`, `compare.py settings`: a scan by either version after the other finds nothing to do |
 
@@ -49,19 +49,19 @@ Android does.
 
 | | What | Python | Rust | Proof, or what is missing |
 |---|---|---|---|---|
-| S1 | skip_back 60, skip_forward 60, fine_skip 15 | db.py, dialogs.py | missing | |
-| S2 | rewind_on_resume on, rewind_after_minutes 10, rewind_seconds 10 | app.py _maybe_rewind_on_resume | missing | |
-| S3 | sleep_fade on, sleep_fade_seconds 30, sleep_rewind_seconds 30, sleep_rewind_whole off | sleeptimer.py | missing | |
-| S4 | sleep_screen_off off, sleep_end_screen_off off | dialogs.py | missing | |
-| S5 | sleep_last {duration, 30 min} | dialogs.py | missing | |
+| S1 | skip_back 60, skip_forward 60, fine_skip 15 | db.py, dialogs.py | done | `keyboard`, `settings_from_the_dialogs` |
+| S2 | rewind_on_resume on, rewind_after_minutes 10, rewind_seconds 10 | app.py _maybe_rewind_on_resume | done | `goes_back_after_a_long_break` |
+| S3 | sleep_fade on, sleep_fade_seconds 30, sleep_rewind_seconds 30, sleep_rewind_whole off | sleeptimer.py | done | `sleep_timer_ends_with_pause_and_rewind`, `fades_smoothly`, `where_it_stops` |
+| S4 | sleep_screen_off off, sleep_end_screen_off off | dialogs.py | partial | switches are there; not tried on a real screen |
+| S5 | sleep_last {duration, 30 min} | dialogs.py | done | `settings_from_the_dialogs` |
 | S6 | cover_auto_fetch on, cover_auto_pick on, cover_embed off, cover_misses | app.py, dialogs.py | missing | |
-| S7 | audio_global {boost, voice_clarity, night_mode, pitch, bass, treble, eq, eq_on}; the same per book | audiofx.py | missing | |
-| S8 | view, sort, group, filter | ui/library.py | missing | |
-| S9 | rate 1.0 (default for new books); the speed of each book | app.py set_rate | missing | |
-| S10 | theme: system and ten palettes | themes.py | missing | |
-| S11 | last_book, onboarded, scan_version, folder_ids, mounts, opened_from, shrunk (kept by the app itself) | app.py, scanner.py | missing | |
-| S12 | window_size, window_maximized, background_playback on, background_hint_shown | window.py | missing | |
-| S13 | skip_silence off | audiofx.py | missing | |
+| S7 | audio_global {boost, voice_clarity, night_mode, pitch, bass, treble, eq, eq_on}; the same per book | audiofx.py | done | `speed_and_effects_per_book`, `settings_come_back_with_unknown_keys` |
+| S8 | view, sort, group, filter | ui/library.py | done | `search_filter_and_views` |
+| S9 | rate 1.0 (default for new books); the speed of each book | app.py set_rate | done | `speed_and_effects_per_book` |
+| S10 | theme: system and ten palettes | themes.py | done | `settings_from_the_dialogs` |
+| S11 | last_book, onboarded, scan_version, folder_ids, mounts, opened_from, shrunk (kept by the app itself) | app.py, scanner.py | done | `plays_and_keeps_the_place`, `compare.py settings`, `test_library_folders.py` through `rust_scanner.py` |
+| S12 | window_size, window_maximized, background_playback on, background_hint_shown | window.py | partial | `closed_window_goes_on_playing`; maximized isn't tested |
+| S13 | skip_silence off | audiofx.py | partial | the switch isn't used by a test; what it does: `long_pauses_get_shorter_only_when_wanted` |
 
 ## Library scan
 
@@ -77,93 +77,93 @@ Android does.
 | L8 | Chapters file beside a book (`<book>.chapters.txt`, `chapters.txt`) | metadata.py | done | `test_added_changed_and_removed`, `chapters_text` |
 | L9 | “Chapter N” marks: credits named, rest renumbered | metadata.py name_credits | done | `credits_are_named_and_the_rest_renumbered` |
 | L10 | Cover beside the book, cover inside the file, new or removed image noticed | metadata.py, scanner.py | done | `test_cover_beside_known_book.py` through `rust_scanner.py` |
-| L11 | Unchanged books are not read again; full rescan; rescan after scan rules changed | scanner.py | partial | `test_chapters_file_rescan.py` through `rust_scanner.py`; the app doesn't start the full rescan yet |
+| L11 | Unchanged books are not read again; full rescan; rescan after scan rules changed | scanner.py | partial | unchanged books: `test_chapters_file_rescan.py` through `rust_scanner.py`; full: `details_and_cover`; the one after changed rules isn't tested |
 | L12 | Moved and renamed books keep their place (file by file, between folders, renamed library folder) | scanner.py _settle_gone | done | `test_moved_books.py` through `rust_scanner.py` |
 | L13 | Books on a drive that isn't there, unreadable folders, half-mounted folders: kept | scanner.py _held, _scan_root | done | `test_unmounted_subfolder.py`, `test_library_folders.py` through `rust_scanner.py` |
 | L14 | Books opened from outside, on a stick, come back with their place | scanner.py open_book, _opened | done | `test_opened_from_a_stick.py`, `test_open_moved_book.py` through `rust_scanner.py` |
 | L15 | Removed and missing books are hidden, not deleted, if the listener left something in them | db.py hide | done | `test_missing_books.py` through `rust_scanner.py` |
 | L16 | Tags are read on two threads ahead of the database | scanner.py _build_ahead | done | four threads, results as with one: `compare.py library` |
-| L17 | Library folders are watched (2.5 s after the last change, 5000 folders at most) | scanner.py LibraryWatcher | missing | |
-| L18 | The loaded book follows a scan (moved files, new chapters, new cover) | app.py _on_scan_finished | missing | |
-| L19 | Scan progress in the window | ui/library.py | missing | |
+| L17 | Library folders are watched (2.5 s after the last change, 5000 folders at most) | scanner.py LibraryWatcher | done | `new_book_appears_by_itself` |
+| L18 | The loaded book follows a scan (moved files, new chapters, new cover) | app.py _on_scan_finished | partial | moved: `moved_book_is_followed`; new chapters and covers of the loaded book aren't tested |
+| L19 | Scan progress in the window | ui/library.py | partial | there, not tested |
 
 ## Playback
 
 | | What | Python | Rust | Proof, or what is missing |
 |---|---|---|---|---|
-| P1 | One timeline over several files, exact seeking, gapless next file | player.py | missing | |
-| P2 | Speed 0.5-3.0 with natural pitch | player.py set_rate | missing | |
-| P3 | Previous / next chapter (restart after 3 s) | player.py | missing | |
-| P4 | Skip silence | audiofx.py SilenceSkipper | missing | |
-| P5 | Volume boost, voice clarity, night mode, limiter; basic chain without swh-plugins | audiofx.py EffectsChain | missing | |
-| P6 | Pitch, bass, treble, six-band equalizer | audiofx.py | missing | |
-| P7 | No pause between files with the pitch element | audiofx.py FreshStart | missing | |
-| P8 | Goes back a little after a long pause | app.py | missing | |
-| P9 | End of book: finished, message; plays from the start again | player.py, app.py | missing | |
-| P10 | Jump catcher with Undo; Undo after a jump of 60 s or more | jumps.py, app.py jump_to | missing | |
-| P11 | Error while playing: message, paused | player.py | missing | |
-| P12 | No suspend while playing (logind inhibitor) | screen.py SleepInhibitor | missing | |
+| P1 | One timeline over several files, exact seeking, gapless next file | player.py | done | `goes_on_with_the_next_file`, `plays_and_keeps_the_place` |
+| P2 | Speed 0.5-3.0 with natural pitch | player.py set_rate | done | `speed_and_effects_per_book` |
+| P3 | Previous / next chapter (restart after 3 s) | player.py | done | `chapters_and_undo` |
+| P4 | Skip silence | audiofx.py SilenceSkipper | done | `long_pauses_get_shorter_only_when_wanted` (as long as from the Python version) |
+| P5 | Volume boost, voice clarity, night mode, limiter; basic chain without swh-plugins | audiofx.py EffectsChain | partial | `boost_is_louder_without_clipping` (both chains), `night_mode_lifts_quiet_and_holds_through_silence`; the sound of voice clarity and night mode isn't measured |
+| P6 | Pitch, bass, treble, six-band equalizer | audiofx.py | partial | `pitch_and_equalizer`; treble isn't measured |
+| P7 | No pause between files with the pitch element | audiofx.py FreshStart | done | `goes_on_with_the_next_file` compares time and place |
+| P8 | Goes back a little after a long pause | app.py | done | `goes_back_after_a_long_break` |
+| P9 | End of book: finished, message; plays from the start again | player.py, app.py | done | `finished_book` |
+| P10 | Jump catcher with Undo; Undo after a jump of 60 s or more | jumps.py, app.py jump_to | done | `finds_jumps_nobody_asked_for`, `chapters_and_undo` |
+| P11 | Error while playing: message, paused | player.py | done | `missing_file_can_be_played_later` |
+| P12 | No suspend while playing (logind inhibitor) | screen.py SleepInhibitor | partial | there, not tested |
 
 ## Sleep timer and screen
 
 | | What | Python | Rust | Proof, or what is missing |
 |---|---|---|---|---|
-| T1 | Presets, custom time, end of chapter; counts only while playing; +5 min; ends with a pause | sleeptimer.py | missing | |
-| T2 | Fade-out, rewind by seconds or the whole timer | sleeptimer.py | missing | |
-| T3 | Timer button with countdown in the header bars | ui/widgets.py TimerIndicator | missing | |
-| T4 | Sleep timer dialog with its options | ui/dialogs.py | missing | |
-| T5 | Screen off: Hyprland, GNOME, KDE; keyboard light through UPower; back on with input | screen.py | missing | |
+| T1 | Presets, custom time, end of chapter; counts only while playing; +5 min; ends with a pause | sleeptimer.py | done | `counts_down_only_while_playing`, `sleep_timer_ends_with_pause_and_rewind`, `pause_ends_the_sleep_timer` |
+| T2 | Fade-out, rewind by seconds or the whole timer | sleeptimer.py | done | `fades_smoothly`, `where_it_stops`, `sleep_timer_ends_with_pause_and_rewind` |
+| T3 | Timer button with countdown in the header bars | ui/widgets.py TimerIndicator | done | `pause_ends_the_sleep_timer` |
+| T4 | Sleep timer dialog with its options | ui/dialogs.py | done | `settings_from_the_dialogs`, `compare_look.sh` |
+| T5 | Screen off: Hyprland, GNOME, KDE; keyboard light through UPower; back on with input | screen.py | partial | written for Hyprland, GNOME, KDE and UPower; not tried on a real screen |
 
 ## Bookmarks and statistics
 
 | | What | Python | Rust | Proof, or what is missing |
 |---|---|---|---|---|
-| B1 | Add at the current place, note, edit, delete, jump to | ui/bookmarks.py, db.py | missing | |
-| B2 | Listening time per day and book | app.py _account_listening | missing | |
-| B3 | Stats dialog: today, week, streak, total, finished, two weeks chart, most listened | ui/dialogs.py StatsDialog | missing | |
+| B1 | Add at the current place, note, edit, delete, jump to | ui/bookmarks.py, db.py | done | `bookmarks_in_the_window` |
+| B2 | Listening time per day and book | app.py _account_listening | done | `plays_and_keeps_the_place` |
+| B3 | Stats dialog: today, week, streak, total, finished, two weeks chart, most listened | ui/dialogs.py StatsDialog | done | `compare_look.sh`, `streaks`, `last_days_zero_filled_oldest_first` |
 
 ## Desktop integration (MPRIS)
 
 | | What | Python | Rust | Proof, or what is missing |
 |---|---|---|---|---|
-| M1 | Name `org.mpris.MediaPlayer2.lectern`; Raise, Quit and the root properties | mpris.py | missing | |
-| M2 | Play, Pause, PlayPause, Stop, Next, Previous, Seek, SetPosition | mpris.py | missing | |
-| M3 | PlaybackStatus, Rate, Volume, Position, Metadata, Can…; change signals; Seeked | mpris.py | missing | |
+| M1 | Name `org.mpris.MediaPlayer2.lectern`; Raise, Quit and the root properties | mpris.py | partial | Raise and Quit aren't tested |
+| M2 | Play, Pause, PlayPause, Stop, Next, Previous, Seek, SetPosition | mpris.py | done | `media_keys` |
+| M3 | PlaybackStatus, Rate, Volume, Position, Metadata, Can…; change signals; Seeked | mpris.py | done | `media_keys` |
 
 ## Window
 
 | | What | Python | Rust | Proof, or what is missing |
 |---|---|---|---|---|
-| W1 | Library: grid and list, Continue Listening, counts, empty pages | ui/library.py | missing | |
-| W2 | Search, filter, sort, group | ui/library.py | missing | |
-| W3 | Menu on a book tile (right click) | ui/library.py | missing | |
-| W4 | Book page: cover, details, progress, chapters, bookmarks, menu | ui/detail.py | missing | |
-| W5 | Now Playing: blurred cover, slider, times, chapter, skip and fine skip, lists of chapters and bookmarks | ui/nowplaying.py | missing | |
-| W6 | Mini player | ui/nowplaying.py MiniPlayer | missing | |
-| W7 | Speed button with presets and skip silence | ui/widgets.py SpeedButton | missing | |
-| W8 | Audio button with all effects | ui/widgets.py AudioButton | missing | |
-| W9 | Generated covers for books without one | ui/cover.py draw_placeholder | missing | |
-| W10 | Adapts to the window: phone width, low, wide, very large | window.py, nowplaying.py | missing | |
-| W11 | Preferences (Playback, Library) | ui/dialogs.py | missing | |
-| W12 | Edit details; also write them into the files | ui/dialogs.py EditBookDialog, metadata.py write_tags | missing | |
-| W13 | Find a cover online; cover from a file; put the cover into the files | ui/dialogs.py, metadata.py embed_cover | missing | |
+| W1 | Library: grid and list, Continue Listening, counts, empty pages | ui/library.py | done | `compare_look.sh`, `search_filter_and_views` |
+| W2 | Search, filter, sort, group | ui/library.py | done | `search_filter_and_views`, `sorting`, `groups_in_series_order` |
+| W3 | Menu on a book tile (right click) | ui/library.py | partial | Find Cover is missing; not opened by a test |
+| W4 | Book page: cover, details, progress, chapters, bookmarks, menu | ui/detail.py | partial | the menu lacks Find Cover Online and Embed Cover; the rest: `book_page_and_menu_actions`, `compare_look.sh` |
+| W5 | Now Playing: blurred cover, slider, times, chapter, skip and fine skip, lists of chapters and bookmarks | ui/nowplaying.py | partial | the Play On button is missing; the rest: `compare_look.sh` |
+| W6 | Mini player | ui/nowplaying.py MiniPlayer | done | `compare_look.sh`, `settings_from_the_dialogs` |
+| W7 | Speed button with presets and skip silence | ui/widgets.py SpeedButton | partial | there; its list isn't used by a test |
+| W8 | Audio button with all effects | ui/widgets.py AudioButton | partial | there; its list isn't used by a test |
+| W9 | Generated covers for books without one | ui/cover.py draw_placeholder | done | `compare_look.sh`, `same_colours_as_python` |
+| W10 | Adapts to the window: phone width, low, wide, very large | window.py, nowplaying.py | done | `fits_narrow_and_low_windows`, `compare_look.sh` |
+| W11 | Preferences (Playback, Library) | ui/dialogs.py | partial | the group Cover Art is missing; the rest: `settings_from_the_dialogs` |
+| W12 | Edit details; also write them into the files | ui/dialogs.py EditBookDialog, metadata.py write_tags | partial | in the library: `details_and_cover`; writing into the files is missing |
+| W13 | Find a cover online; cover from a file; put the cover into the files | ui/dialogs.py, metadata.py embed_cover | partial | from a file: `details_and_cover`; online and into the files is missing |
 | W14 | Missing covers are fetched by themselves (iTunes, Open Library, Google Books) | covers.py | missing | |
-| W15 | Mark finished / unfinished, reset progress, open containing folder | window.py | missing | |
-| W16 | Keyboard shortcuts window, About | window.py, app.py | missing | |
-| W17 | Nothing is redrawn while hidden, or when nothing visible changed | ui/nowplaying.py on_screen, widgets.py move_bar | missing | |
-| W18 | Themes recolour the window at once | themes.py | missing | |
+| W15 | Mark finished / unfinished, reset progress, open containing folder | window.py | partial | `book_page_and_menu_actions`; opening the folder isn't tested |
+| W16 | Keyboard shortcuts window, About | window.py, app.py | done | `keyboard` opens both |
+| W17 | Nothing is redrawn while hidden, or when nothing visible changed | ui/nowplaying.py on_screen, widgets.py move_bar | done | `nothing_is_drawn_when_nothing_changes` |
+| W18 | Themes recolour the window at once | themes.py | done | `settings_from_the_dialogs` |
 
 ## Keyboard
 
 | | What | Python | Rust | Proof, or what is missing |
 |---|---|---|---|---|
-| K1 | Space, ←, →, Shift+←, Shift+→, Esc (not while typing or in a dialog) | window.py _on_key | missing | |
-| K2 | Ctrl+F search | window.py | missing | |
-| K3 | Ctrl+D bookmark, Ctrl+Z undo jump | app.py | missing | |
-| K4 | Ctrl+T sleep timer | app.py | missing | |
-| K5 | Ctrl+B screen off | app.py | missing | |
-| K6 | Ctrl+R / F5 rescan, Ctrl+Q quit | app.py | missing | |
-| K7 | Ctrl+, preferences, Ctrl+? shortcuts | app.py | missing | |
+| K1 | Space, ←, →, Shift+←, Shift+→, Esc (not while typing or in a dialog) | window.py _on_key | done | `keyboard`; Esc also works while the slider has the focus |
+| K2 | Ctrl+F search | window.py | done | `keyboard` |
+| K3 | Ctrl+D bookmark, Ctrl+Z undo jump | app.py | done | `keyboard`, `chapters_and_undo`, `bookmarks_in_the_window` |
+| K4 | Ctrl+T sleep timer | app.py | done | `keyboard` |
+| K5 | Ctrl+B screen off | app.py | partial | the key is set: `keyboard`; not tried on a real screen |
+| K6 | Ctrl+R / F5 rescan, Ctrl+Q quit | app.py | done | `keyboard` |
+| K7 | Ctrl+, preferences, Ctrl+? shortcuts | app.py | done | `keyboard` |
 
 ## Playing on other devices
 
@@ -175,3 +175,21 @@ Android does.
 | C4 | DLNA / UPnP | renderers.py DlnaSession | missing | |
 | C5 | AirPlay through OwnTone, pairing with a code | airplay.py | missing | |
 | C6 | Finding devices, Play On menu, firewall help | cast.py CastManager, ui/widgets.py CastButton | missing | |
+
+## Measured
+
+`tests/rust/measure.py`, 28 December 2026: 401 made-up books in 2,383 files from `make_library.py`, AMD Ryzen 7 7735HS,
+own X server with software drawing, no sound card in use. Middle of 7 starts, 60 s for CPU; both versions in turns,
+two rounds each.
+
+| | Python | Rust |
+|---|---|---|
+| Start until the window is there | 0.86 and 0.71 s | 0.25 and 0.26 s |
+| Start with its files not in memory | 1.01 and 0.85 s | 0.33 and 0.34 s |
+| First scan | 0.76 s | 0.31 and 0.32 s |
+| Scan without changes | 37 and 36 ms | 14 and 13 ms |
+| CPU while nothing plays | 0.02 % of one core | 0.02 and 0 % |
+| CPU while playing | 0.87 and 0.72 % | 0.62 and 0.63 % |
+| Memory (PSS) while nothing plays | 199 MB | 168 and 167 MB |
+
+The made-up files are short, so a first scan of real books takes longer in both.

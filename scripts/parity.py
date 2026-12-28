@@ -30,7 +30,7 @@ def main():
         FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
         return 0
     # the Python version's tests run against the Rust scanner too
-    code = "\n".join([p.name for p in HERE.glob("tests/**/*.py")] + [
+    code = "\n".join([p.name for p in HERE.glob("tests/**/*.*")] + [
         p.read_text(encoding="utf-8") for p in HERE.glob("tests/*.py")]) + "\n".join(p.read_text(encoding="utf-8") for d in ("crates", "tests/rust") if (HERE / d).exists()
                      for p in (HERE / d).rglob("*") if p.suffix in (".rs", ".py", ".sh"))
     section, counts, bad = "", {}, 0
@@ -45,7 +45,7 @@ def main():
             bad += 1
             continue
         counts.setdefault(section, dict.fromkeys(STATES, 0))[c[3]] += 1
-        names = re.findall(r"`([a-z0-9_]+(?:::[a-z0-9_]+)*)(?:\.py)?(?: \w+)?`", c[4])
+        names = re.findall(r"`([a-z0-9_]+(?:::[a-z0-9_]+)*)(?:\.py|\.sh)?(?: \w+)?`", c[4])
         if c[3] == "done" and not names:
             print(f"{c[0]}: done, but no test named")
             bad += 1

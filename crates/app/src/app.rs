@@ -8,6 +8,7 @@ use crate::watcher::Watcher;
 use adw::prelude::*;
 use gtk::{gio, glib};
 use lectern_core::consts::{APP_ID, APP_NAME, Dirs, SCAN_VERSION, VERSION};
+use lectern_core::covers;
 use lectern_core::db::{Database, now, today};
 use lectern_core::drives::realpath;
 use lectern_core::effects::EffectSettings;
@@ -502,6 +503,44 @@ impl Lectern {
             b.cover_path.clone_from(&fresh.cover_path);
         });
         self.events.emit(&Event::Book);
+    }
+
+    /// Details changed by the listener. They win over the tags and survive every scan.
+    pub fn edit_details(&self, book: &Book, changed: Vec<(&'static str, String)>) {
+        let mut overrides = self.book(book.id).map_or_else(|| book.overrides.clone(), |b| b.overrides);
+        overrides.extend(changed.into_iter().map(|(k, v)| (k.to_string(), json!(v))));
+        report("the details", self.db.set_overrides(book.id, &overrides));
+        if self.player.is_loaded(book.id)
+            && let Some(f) = self.book(book.id)
+        {
+            self.player.edit_book(|b| {
+                (b.title, b.author, b.narrator) = (f.title, f.author, f.narrator);
+                (b.series, b.series_index, b.year) = (f.series, f.series_index, f.year);
+                b.overrides = f.overrides;
+            });
+            self.events.emit(&Event::Book);
+        }
+        self.events.emit(&Event::BookUpdated(book.id));
+    }
+
+    /// Use the picture in this file as the book's cover.
+    pub fn choose_cover(&self, book: &Book, file: &std::path::Path) {
+        let kept = std::fs::read(file).and_then(|data| covers::keep(&self.dirs, &book.path, &data, now() as u64));
+        let path = match kept {
+            Ok(p) => p.to_string_lossy().into_owned(),
+            Err(e) => {
+                log::error!("cannot use a cover: {e}");
+                self.toast("That image could not be read");
+                return;
+            }
+        };
+        crate::ui::cover::forget(&path);
+        report("the cover", self.db.set_cover(book.id, Some(&path), Some("user")));
+        if self.player.is_loaded(book.id) {
+            self.player.edit_book(|b| b.cover_path = Some(path));
+            self.events.emit(&Event::Book);
+        }
+        self.events.emit(&Event::BookUpdated(book.id));
     }
 
     pub fn mark_finished(&self, book: &Book, finished: bool) {

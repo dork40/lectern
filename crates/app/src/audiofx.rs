@@ -368,3 +368,116 @@ impl EffectsChain {
         self.set("fade", "volume", v.clamp(0.0, 1.0));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RATE: usize = 44100;
+
+    /// A sine of `volume` (0 to 1) for some seconds.
+    fn tone(volume: f64, seconds: f64) -> Vec<f64> {
+        let step = 300.0 * std::f64::consts::TAU / RATE as f64;
+        (0..(seconds * RATE as f64) as usize).map(|i| (i as f64 * step).sin() * volume).collect()
+    }
+
+    /// Send sound through the chain and return the left channel of what comes out.
+    fn through(sound: &[f64], s: &EffectSettings, skip_silence: bool, pro: Option<bool>) -> Vec<f64> {
+        // GStreamer's equalizer crashes if two threads make the first one at the same time; the app makes only one
+        static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+        let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        gst::init().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let (from, to) = (dir.path().join("in"), dir.path().join("out"));
+        let bytes: Vec<u8> = sound.iter().flat_map(|v| ((v * 32767.0) as i16).to_le_bytes()).collect();
+        std::fs::write(&from, bytes).unwrap();
+        let fx = EffectsChain::new(pro).unwrap();
+        fx.apply(s);
+        fx.set_skip_silence(skip_silence);
+        let pipeline = gst::Pipeline::new();
+        let make = |text: String| gst::parse::bin_from_description(&text, true).unwrap();
+        let input = make(format!(
+            "filesrc blocksize=2048 location={} ! rawaudioparse format=pcm pcm-format=s16le sample-rate={RATE} num-channels=1",
+            from.display()
+        ));
+        let caps = format!("audio/x-raw,format=F32LE,channels=2,rate={RATE}");
+        let output = make(format!("audioconvert ! audioresample ! {caps} ! filesink location={}", to.display()));
+        pipeline.add_many([&input, &fx.bin, &output]).unwrap();
+        gst::Element::link_many([&input, &fx.bin, &output]).unwrap();
+        pipeline.set_state(gst::State::Playing).unwrap();
+        let ends = [gst::MessageType::Eos, gst::MessageType::Error];
+        let m = pipeline.bus().unwrap().timed_pop_filtered(gst::ClockTime::from_seconds(30), &ends).expect("the end");
+        assert_eq!(m.type_(), gst::MessageType::Eos, "{m:?}");
+        pipeline.set_state(gst::State::Null).unwrap();
+        let data = std::fs::read(&to).unwrap();
+        let (samples, _) = data.as_chunks::<8>();
+        samples.iter().map(|b| f64::from(f32::from_le_bytes([b[0], b[1], b[2], b[3]]))).collect()
+    }
+
+    fn seconds(sound: &[f64]) -> f64 {
+        sound.len() as f64 / RATE as f64
+    }
+
+    /// Loudness of the middle part in dB.
+    fn loudness_db(sound: &[f64]) -> f64 {
+        let part = &sound[sound.len() / 3..sound.len() * 2 / 3];
+        10.0 * (part.iter().map(|v| v * v).sum::<f64>() / part.len() as f64).log10()
+    }
+
+    fn peak(sound: &[f64]) -> f64 {
+        sound[sound.len() / 3..].iter().fold(0.0, |m, v| m.max(v.abs()))
+    }
+
+    #[test]
+    fn nothing_switched_on_changes_nothing() {
+        let sound = tone(0.3, 3.0);
+        let out = through(&sound, &EffectSettings::default(), false, None);
+        assert!(
+            (loudness_db(&out) - loudness_db(&sound)).abs() < 0.3,
+            "{} {}",
+            loudness_db(&out),
+            loudness_db(&sound)
+        );
+        assert!((seconds(&out) - 3.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn long_pauses_get_shorter_only_when_wanted() {
+        let sound = [tone(0.3, 2.0), vec![0.0; 3 * RATE], tone(0.3, 2.0)].concat();
+        let settings = EffectSettings::default();
+        let plain = seconds(&through(&sound, &settings, false, None));
+        let short = seconds(&through(&sound, &settings, true, None));
+        assert!((plain - 7.0).abs() < 0.15, "{plain}");
+        // the Python version makes 4.77 s of it too
+        assert!((short - 4.77).abs() < 0.05, "{short}");
+    }
+
+    #[test]
+    fn boost_is_louder_without_clipping() {
+        let quiet = tone(0.05, 3.0);
+        for pro in [None, Some(false)] {
+            let boost = EffectSettings { boost: 3.0, ..EffectSettings::default() };
+            let out = through(&quiet, &boost, false, pro);
+            let gain = loudness_db(&out) - loudness_db(&quiet);
+            assert!(gain > 7.0, "{gain} dB");
+            let loud = through(&tone(0.9, 3.0), &boost, false, pro);
+            assert!(peak(&loud) <= 1.0, "{}", peak(&loud));
+        }
+    }
+
+    #[test]
+    fn pitch_and_equalizer() {
+        let sound = tone(0.2, 3.0);
+        let crossings = |s: &[f64]| {
+            let part = &s[RATE / 2..RATE * 2];
+            part.windows(2).filter(|w| w[0] <= 0.0 && w[1] > 0.0).count() as f64 / 1.5
+        };
+        let high = through(&sound, &EffectSettings { pitch: 6.0, ..EffectSettings::default() }, false, None);
+        assert!((crossings(&high) - 300.0 * 2f64.sqrt()).abs() < 6.0, "{} Hz", crossings(&high));
+        assert!((seconds(&high) - 3.0).abs() < 0.15, "same speed");
+        let bass = EffectSettings { bass: -12, eq: [-12, -12, 0, 0, 0, 0], ..EffectSettings::default() };
+        let off = loudness_db(&through(&sound, &bass, false, None));
+        let on = loudness_db(&through(&sound, &EffectSettings { eq_on: true, ..bass }, false, None));
+        assert!(on < off - 1.0, "{on} {off}");
+    }
+}

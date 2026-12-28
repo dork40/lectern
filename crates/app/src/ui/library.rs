@@ -158,6 +158,7 @@ fn book_menu(tile: &gtk::FlowBoxChild, id: i64, finished: Rc<Cell<bool>>) {
         menu.append(Some("Play"), Some(&book_action("play-book", id)));
         let mark = if finished.get() { "Mark as Unfinished" } else { "Mark as Finished" };
         menu.append(Some(mark), Some(&book_action("toggle-finished", id)));
+        menu.append(Some("Edit Details…"), Some(&book_action("edit-book", id)));
         let popover = gtk::PopoverMenu::builder().menu_model(&menu).has_arrow(false).build();
         popover.set_parent(&tile);
         popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));

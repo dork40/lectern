@@ -59,6 +59,14 @@ pub fn color_of(path: &str) -> Option<Rgb> {
     TEXTURES.with(|t| t.colors.borrow().get(path).copied())
 }
 
+/// The file has another picture now.
+pub fn forget(path: &str) {
+    TEXTURES.with(|t| {
+        t.ready.borrow_mut().retain(|(p, _), _| p != path);
+        t.colors.borrow_mut().remove(path);
+    });
+}
+
 fn ready(path: &str, size: i32) -> Option<gdk::Texture> {
     TEXTURES.with(|t| t.ready.borrow().get(&(path.to_string(), size)).cloned().flatten())
 }

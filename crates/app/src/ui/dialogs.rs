@@ -1,11 +1,14 @@
 //! Sleep timer, preferences and listening statistics.
 use crate::app::Lectern;
+use crate::ui::cover::CoverImage;
 use crate::ui::widgets::boxed_list;
 use crate::ui::window::MainWindow;
 use adw::prelude::*;
 use gtk::glib;
 use lectern_core::consts::home;
 use lectern_core::db::today;
+use lectern_core::models::Book;
+use lectern_core::text::strip;
 use lectern_core::{sleeptimer, stats, themes};
 use serde_json::json;
 use std::cell::RefCell;
@@ -158,6 +161,58 @@ pub fn sleep_timer(app: &Rc<Lectern>) -> adw::Dialog {
         g.add(&cancel);
         page.add(&g);
     }
+    dialog
+}
+
+// ------------------------------------------------------------------ details
+pub fn edit_details(app: &Rc<Lectern>, book: &Book) -> adw::Dialog {
+    let header = adw::HeaderBar::builder().show_end_title_buttons(false).show_start_title_buttons(false).build();
+    let cancel = gtk::Button::with_label("Cancel");
+    header.pack_start(&cancel);
+    let save = gtk::Button::builder().label("Save").css_classes(["suggested-action"]).build();
+    header.pack_end(&save);
+    let page = adw::PreferencesPage::new();
+    let top = adw::PreferencesGroup::new();
+    let cover = CoverImage::new(120, "", None);
+    cover.set_book(book);
+    cover.set_margin_bottom(6);
+    top.add(&cover);
+    page.add(&top);
+    let fields = group("", Some("Changes are stored in Lectern's library and survive rescans."));
+    let rows = [
+        ("title", "Title"),
+        ("author", "Author"),
+        ("narrator", "Narrator"),
+        ("series", "Series"),
+        ("series_index", "Number in Series"),
+        ("year", "Year"),
+    ]
+    .map(|(key, label)| {
+        let row = adw::EntryRow::builder().title(label).text(book.field(key)).build();
+        fields.add(&row);
+        (key, row)
+    });
+    page.add(&fields);
+    let view = adw::ToolbarView::builder().content(&page).build();
+    view.add_top_bar(&header);
+    let dialog = adw::Dialog::builder().title("Edit Details").content_width(460).child(&view).build();
+    let d = dialog.downgrade();
+    cancel.connect_clicked(move |_| {
+        if let Some(d) = d.upgrade() {
+            d.close();
+        }
+    });
+    let (app, book, d) = (app.clone(), book.clone(), dialog.downgrade());
+    save.connect_clicked(move |_| {
+        let new = rows.iter().map(|(key, row)| (*key, strip(&row.text()).to_string()));
+        let changed: Vec<_> = new.filter(|(key, text)| text != book.field(key)).collect();
+        if !changed.is_empty() {
+            app.edit_details(&book, changed);
+        }
+        if let Some(d) = d.upgrade() {
+            d.close();
+        }
+    });
     dialog
 }
 

@@ -1,0 +1,32 @@
+[package]
+name = "lectern-core"
+description = "Lectern without its window: library, stored data, chapters, covers, sleep timer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "lectern-tool"
+path = "src/bin/lectern-tool.rs"
+
+[dependencies]
+base64 = "0.23"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+flate2 = "1"
+log = { version = "0.4", features = ["std"] }
+regex = "1"
+rusqlite = "0.44"
+# arbitrary_precision and preserve_order: values this version doesn't know go back into the file as they were
+serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }
+sha1 = "0.11"
+
+[target.'cfg(windows)'.dependencies]
+rusqlite = { version = "0.44", features = ["bundled"] }
+
+[dev-dependencies]
+tempfile = "3"

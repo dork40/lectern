@@ -29,6 +29,12 @@ class Candidate:
     files: list = field(default_factory=list)
     root: str = ""
     exclusive_dir: bool = True        # folder holds only this book (for local cover lookup)
+    chapters_file: str | None = None  # text file with the chapters of a single-file book
+
+    @property
+    def signature(self):
+        """Changes when anything the book is built from does."""
+        return signature(self.files + ([self.chapters_file] if self.chapters_file else []))
 
 
 def _audio_in(directory, names):
@@ -164,6 +170,7 @@ def discover(root):
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         dirnames[:] = sorted((d for d in dirnames if not d.startswith(".")), key=natural_key)
         audio = _audio_in(dirpath, filenames)
+        beside = {dirpath: metadata.chapters_files(filenames)}
 
         # Merge disc subfolders into this folder's book.
         disc_files = []
@@ -171,10 +178,12 @@ def discover(root):
             if _disc_dir.match(d):
                 sub = os.path.join(dirpath, d)
                 try:
-                    sub_audio = _audio_in(sub, os.listdir(sub))
+                    sub_names = os.listdir(sub)
                 except OSError:
                     continue
+                sub_audio = _audio_in(sub, sub_names)
                 if sub_audio:
+                    beside[sub] = metadata.chapters_files(sub_names)
                     disc_files += [os.path.join(sub, n) for n in sub_audio]
                     dirnames.remove(d)
         files = [os.path.join(dirpath, n) for n in audio]
@@ -193,7 +202,9 @@ def discover(root):
         folder_groups = [g for g in groups if len(g) > 1]
         for g in groups:
             if len(g) == 1:
-                out.append(Candidate(g[0], "file", g, root, exclusive_dir=alone and not dirnames))
+                exclusive = alone and not dirnames
+                side = metadata.find_chapters_file(g[0], exclusive, beside[os.path.dirname(g[0])])
+                out.append(Candidate(g[0], "file", g, root, exclusive_dir=exclusive, chapters_file=side))
             else:
                 # A second multi-file book in the same folder needs a distinct identity.
                 path = dirpath if g is folder_groups[0] else f"{dirpath}::{album_of(g[0]) or len(out)}"
@@ -254,11 +265,10 @@ def build_book(c: Candidate):
     if not narrator and composer and composer.casefold() != author.casefold():
         narrator = composer
 
-    side = metadata.find_chapters_file(c.files[0], c.exclusive_dir) if c.kind == "file" else None
     if c.kind == "file" and infos:
         # A chapters file beside the book wins over the tags (embedded MP3 marks can drift by
         # minutes); otherwise bare "Chapter N" marks get credits named and renumbered.
-        fixed = metadata.read_chapters_file(side) if side else []
+        fixed = metadata.read_chapters_file(c.chapters_file) if c.chapters_file else []
         if len(fixed) >= 2:
             infos[0].chapters = metadata.clean_chapters(fixed, infos[0].duration)
         else:
@@ -291,7 +301,7 @@ def build_book(c: Candidate):
         "series_index": tag("series_index") or suffix_index or guess.get("series_index") or "",
         "year": (tag("year") or guess.get("year") or "")[:4],
         "duration": offset, "tracks": tracks, "chapters": chapter_objs,
-        "signature": signature(c.files + ([side] if side else [])),
+        "signature": c.signature,
         "fingerprint": fingerprint(c.files),
     }
     data.update(_find_cover(c, infos))
@@ -388,7 +398,9 @@ def candidate_for(path, roots):
     for group in group_files(files):
         if path in group:
             if len(group) == 1:
-                return Candidate(path, "file", group, root or directory, exclusive_dir=len(files) == 1)
+                alone = len(files) == 1
+                return Candidate(path, "file", group, root or directory, exclusive_dir=alone,
+                                 chapters_file=metadata.find_chapters_file(path, alone))
             return Candidate(directory, "folder", group, root or os.path.dirname(directory))
     return Candidate(path, "file", [path], root or directory, exclusive_dir=False)
 
@@ -468,7 +480,7 @@ class Scanner(GObject.Object):
         for n, c in enumerate(candidates, 1):
             found.add(c.path)
             old = known.get(c.path)
-            if old and not full and old[1] == signature(c.files):
+            if old and not full and old[1] == c.signature:
                 self._progress(n, total)
                 continue
             todo.append((n, c, old))

@@ -107,19 +107,25 @@ _sidecar_line = re.compile(r"^\s*(\d+:\d{1,2}(?::\d{1,2})?(?:[.,]\d+)?)\s+(.*\S)
 _generic_title = re.compile(r"^(?:chapter|track|part)?\s*\d+$", re.I)
 
 
-def find_chapters_file(audio_path, exclusive=False):
+def chapters_files(names):
+    """The chapters files among the file names of a folder, as {lowercase name: name}."""
+    return {n.lower(): n for n in names if n.lower().endswith("chapters.txt")}
+
+
+def find_chapters_file(audio_path, exclusive=False, beside=None):
     """A chapters file beside a single-file book: ``<book>.chapters.txt``, or ``chapters.txt``
-    when the folder holds only this book. Matched case-insensitively."""
+    when the folder holds only this book. Matched case-insensitively. ``beside`` is
+    chapters_files() of the folder, for callers that have listed it already."""
     folder, name = os.path.split(audio_path)
     stem = os.path.splitext(name)[0].lower()
-    try:
-        names = os.listdir(folder)
-    except OSError:
-        return None
-    lower = {n.lower(): n for n in names}
+    if beside is None:
+        try:
+            beside = chapters_files(os.listdir(folder))
+        except OSError:
+            return None
     for want in (f"{stem}.chapters.txt",) + (("chapters.txt",) if exclusive else ()):
-        if want in lower:
-            return os.path.join(folder, lower[want])
+        if want in beside:
+            return os.path.join(folder, beside[want])
     return None
 
 

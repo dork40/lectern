@@ -145,6 +145,11 @@ class SleepTimer(GObject.Object):
         log.info("sleep timer: end of chapter %d", self.player.chapter_index)
         self._started()
 
+    def chapters_replaced(self):
+        """The loaded book got other chapters: "end of chapter" now means the one playing."""
+        if self.logic.mode == TimerLogic.CHAPTER:
+            self.logic.chapter_index = self.player.chapter_index
+
     def extend(self):
         self.logic.extend(EXTEND_SECONDS, self._chapter_left())
         self.player.set_fade(1.0)

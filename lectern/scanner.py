@@ -500,6 +500,7 @@ def _build_ahead(candidates, threads=SCAN_THREADS):
 
 OPENED_ROOT = ""   # root of books opened from a file manager, outside the library folders
 OPENED_FROM = "opened_from"     # setting: {path: drive_of(path)} of these books
+SHRUNK = "shrunk"               # setting: {book id: fingerprint} from before some of its files went
 
 
 def candidate_for(path, roots):
@@ -688,6 +689,7 @@ class Scanner(GObject.Object):
                 seen.update(c.files)
             seen |= held_files
         covers = self.db.covers(root)
+        files = fingerprints = None
         found = set()
         total = len(candidates)
         todo = []
@@ -705,6 +707,10 @@ class Scanner(GObject.Object):
                 if isinstance(result, BaseException):
                     raise result
                 data = result
+                if old:
+                    if files is None:
+                        files, fingerprints = self.db.files(root), self.db.fingerprints()
+                    self._note_shrunk(old[0], fingerprints[old[0]][1], files[c.path], c.files)
                 book_id = self.db.upsert_book(data)
                 if old:
                     stats["updated"] += 1
@@ -717,6 +723,16 @@ class Scanner(GObject.Object):
 
         _info_cache.clear()     # only reuse reads within one scan
         return {i for path, (i, _) in known.items() if path not in found and path not in held}
+
+    def _note_shrunk(self, book_id, fingerprint, before, now):
+        """A file manager may move a book to another drive file by file, and a scan in between sees it
+        shrink here and grow there. Keeps in mind what the whole book looked like."""
+        noted = self.db.get_setting(SHRUNK) or {}
+        if set(now) < set(before):
+            if str(book_id) not in noted:
+                self.db.update_setting(SHRUNK, {str(book_id): fingerprint})
+        elif str(book_id) in noted and not set(now) <= set(before):
+            self.db.update_setting(SHRUNK, {}, drop={str(book_id)})
 
     def _held(self, root, candidates, away):
         """{path: files} of the known books with files that are missing only because a folder in
@@ -760,6 +776,7 @@ class Scanner(GObject.Object):
         A book that isn't found leaves the library, but what the listener left in it is kept: there
         is no telling a deleted book from one on a drive that nobody noted, or that was swapped."""
         waiting = renamed | {i for i, _ in self.db.known_books(REMOVED_ROOT).values()}
+        shrunk = self.db.get_setting(SHRUNK) or {}
         if not gone and not waiting:
             return
         # the same audio in another place, not listened to or edited there yet
@@ -769,7 +786,7 @@ class Scanner(GObject.Object):
         books, missing = self.db.fingerprints(), []
         for old_id in [i for i in books if i in gone] + [i for i in books if i in waiting - gone]:
             path, fp = books[old_id]
-            new = places.get(fp)
+            new = places.get(fp) or places.get(shrunk.get(str(old_id), ""))
             if not new:
                 if old_id in gone:
                     missing.append(old_id)
@@ -779,10 +796,15 @@ class Scanner(GObject.Object):
             del new[new_id]
             log.info("book %s moved; keeping its progress", old_id)
             self.db.adopt(old_id, new_id)
+            shrunk.pop(str(old_id), None)
             if new_id in stats["added"]:
                 stats["added"].remove(new_id)
             stats["updated"] += 1
         self.db.hide(missing)
+        noted = self.db.get_setting(SHRUNK)
+        if noted:
+            left = self.db.fingerprints()
+            self.db.update_setting(SHRUNK, {}, drop={i for i in noted if i not in shrunk or int(i) not in left})
         stats["removed"] += len(missing)
 
     def _done(self, stats):

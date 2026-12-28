@@ -208,16 +208,25 @@ def test_loaded_book_gets_the_new_chapters(lib):
     assert sleep.remaining() == 30.0
 
 
-def test_open_book_page_shows_the_new_chapters(lib):
+@pytest.mark.parametrize("shared", [False, True])
+def test_open_book_page_shows_the_new_chapters(lib, shared):
     detail = pytest.importorskip("lectern.ui.detail")
     path = lib.add("Winter/Winter.mp3")
     lib.scan()
-    fills = []
-    page = SimpleNamespace(app=SimpleNamespace(db=lib.db), book=lib.book(path), _fill=lambda: fills.append(1))
+    page = SimpleNamespace(app=SimpleNamespace(db=lib.db), book=lib.book(path), fills=0)
+
+    def fill():
+        page.fills += 1
+        page._chapter_rows = [SimpleNamespace(chapter=c) for c in page.book.chapters]
+
+    page._fill = fill
+    fill()
     changed = detail.BookDetailPage._on_library_changed
     changed(page, None)
-    assert fills == []
+    assert page.fills == 1                           # nothing changed: nothing to redraw
     path.with_name("chapters.txt").write_text(THREE)
     lib.scan()
+    if shared:      # started from this page: the player has the same book and changed it first
+        page.book.chapters = lib.book(path).chapters
     changed(page, None)
-    assert fills == [1] and len(page.book.chapters) == 3
+    assert page.fills == 2 and len(page._chapter_rows) == 3

@@ -99,6 +99,7 @@ class BookDetailPage(Adw.NavigationPage):
             (app.player, app.player.connect("chapter-changed", lambda *_: self._sync_playing())),
             (app.player, app.player.connect("position-changed", self._on_position)),
             (app, app.connect("book-updated", self._on_book_updated)),
+            (app, app.connect("library-changed", self._on_library_changed)),
             (app, app.connect("bookmarks-changed", self._on_bookmarks_changed)),
         ]
         self.connect("hidden", self._on_hidden)
@@ -122,6 +123,13 @@ class BookDetailPage(Adw.NavigationPage):
             if fresh:
                 self.book = fresh
                 self._fill()
+
+    def _on_library_changed(self, _app):
+        """After a scan: a chapters file may have been added, changed or removed."""
+        fresh = self.app.db.get_book(self.book.id)
+        if fresh and fresh.chapters != self.book.chapters:
+            self.book = fresh
+            self._fill()
 
     def _fill(self):
         b = self.book

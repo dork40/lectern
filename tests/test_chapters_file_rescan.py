@@ -1,12 +1,15 @@
 """A chapters file put beside a known book is noticed by the next ordinary scan, and a book that has
 one is not read again while nothing changes."""
 import os
+from types import SimpleNamespace
 
 import pytest
 
 from lectern import metadata, scanner
+from lectern.app import Application
 from lectern.db import Database
 from lectern.metadata import FileInfo
+from lectern.sleeptimer import SleepTimer, TimerLogic
 
 THREE = "0:00 Start\n1:00 Middle\n2:00 End\n"
 
@@ -157,3 +160,64 @@ def test_folder_is_not_listed_again_for_every_book(lib, monkeypatch):
     monkeypatch.setattr(os, "listdir", lambda *a: listed.append(a) or listdir(*a))
     assert lib.scan() == []
     assert listed == []
+
+
+class FakePlayer:
+    playing = True
+    rate = 1.0
+
+    def __init__(self, book, position):
+        self.book, self.position, self.signals = book, position, []
+
+    @property
+    def chapter_index(self):
+        return self.book.chapter_index(self.position)
+
+    @property
+    def chapter(self):
+        return self.book.chapters[self.chapter_index]
+
+    def connect(self, *_a):
+        pass
+
+    def emit(self, name):
+        self.signals.append(name)
+
+
+def test_loaded_book_gets_the_new_chapters(lib):
+    path = lib.add("Winter/Winter.mp3")
+    lib.scan()
+    player = FakePlayer(lib.book(path), 90.0)
+    sleep = SleepTimer(player, lambda _k: 0)
+    app = SimpleNamespace(player=player, sleep=sleep, db=lib.db, setting=lambda _k: False, emit=lambda *_: None,
+                          toast=lambda *_: None, watcher=SimpleNamespace(watch=lambda _r: None))
+    loaded, stats = player.book, {"added": []}
+    sleep.logic.start_end_of_chapter(player.chapter_index)
+    Application._on_scan_finished(app, None, stats)
+    assert player.signals == []                      # nothing changed: nothing to redraw
+
+    path.with_name("chapters.txt").write_text(THREE)
+    lib.scan()
+    Application._on_scan_finished(app, None, stats)
+    assert player.book is loaded and player.position == 90.0
+    assert player.chapter.title == "Middle"
+    assert player.signals == ["book-changed"]
+    # "end of chapter" goes on to the end of the chapter playing now, instead of going off at once
+    assert sleep.logic.mode == TimerLogic.CHAPTER
+    assert not sleep.logic.expired(sleep._chapter_left(), player.chapter_index)
+    assert sleep.remaining() == 30.0
+
+
+def test_open_book_page_shows_the_new_chapters(lib):
+    detail = pytest.importorskip("lectern.ui.detail")
+    path = lib.add("Winter/Winter.mp3")
+    lib.scan()
+    fills = []
+    page = SimpleNamespace(app=SimpleNamespace(db=lib.db), book=lib.book(path), _fill=lambda: fills.append(1))
+    changed = detail.BookDetailPage._on_library_changed
+    changed(page, None)
+    assert fills == []
+    path.with_name("chapters.txt").write_text(THREE)
+    lib.scan()
+    changed(page, None)
+    assert fills == [1] and len(page.book.chapters) == 3

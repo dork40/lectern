@@ -789,8 +789,11 @@ class Scanner(GObject.Object):
         books, missing = self.db.fingerprints(), []
         for old_id in [i for i in books if i in gone] + [i for i in books if i in waiting - gone]:
             path, fp = books[old_id]
-            whole = places.get(shrunk.get(str(old_id), ""))
-            new = whole or places.get(fp)
+            new = places.get(shrunk.get(str(old_id), ""))
+            if new:
+                del shrunk[str(old_id)]         # whole again
+            else:
+                new = places.get(fp)
             if not new:
                 if old_id in gone:
                     missing.append(old_id)
@@ -800,8 +803,6 @@ class Scanner(GObject.Object):
             del new[new_id]
             log.info("book %s moved; keeping its progress", old_id)
             self.db.adopt(old_id, new_id)
-            if whole:
-                del shrunk[str(old_id)]
             if new_id in stats["added"]:
                 stats["added"].remove(new_id)
             stats["updated"] += 1

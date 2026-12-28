@@ -689,6 +689,7 @@ class Scanner(GObject.Object):
                 seen.update(c.files)
             seen |= held_files
         covers = self.db.covers(root)
+        hidden = self.db.known_books(REMOVED_ROOT)
         files = fingerprints = None
         found = set()
         total = len(candidates)
@@ -707,10 +708,12 @@ class Scanner(GObject.Object):
                 if isinstance(result, BaseException):
                     raise result
                 data = result
-                if old:
+                before = old or hidden.get(c.path)
+                if before:
                     if files is None:
-                        files, fingerprints = self.db.files(root), self.db.fingerprints()
-                    self._note_shrunk(old[0], fingerprints[old[0]][1], files[c.path], c.files)
+                        files = {**self.db.files(REMOVED_ROOT), **self.db.files(root)}
+                        fingerprints = self.db.fingerprints()
+                    self._note_shrunk(before[0], fingerprints[before[0]][1], files[c.path], c.files)
                 book_id = self.db.upsert_book(data)
                 if old:
                     stats["updated"] += 1
@@ -786,7 +789,8 @@ class Scanner(GObject.Object):
         books, missing = self.db.fingerprints(), []
         for old_id in [i for i in books if i in gone] + [i for i in books if i in waiting - gone]:
             path, fp = books[old_id]
-            new = places.get(fp) or places.get(shrunk.get(str(old_id), ""))
+            whole = places.get(shrunk.get(str(old_id), ""))
+            new = whole or places.get(fp)
             if not new:
                 if old_id in gone:
                     missing.append(old_id)
@@ -796,7 +800,8 @@ class Scanner(GObject.Object):
             del new[new_id]
             log.info("book %s moved; keeping its progress", old_id)
             self.db.adopt(old_id, new_id)
-            shrunk.pop(str(old_id), None)
+            if whole:
+                del shrunk[str(old_id)]
             if new_id in stats["added"]:
                 stats["added"].remove(new_id)
             stats["updated"] += 1

@@ -140,6 +140,47 @@ def test_moved_file_by_file_with_scans_in_between(lib, parts):
     assert not lib.db.get_setting("shrunk")
 
 
+def test_moved_on_before_all_files_had_arrived(lib):
+    first, second, third = (lib.a / n for n in ("one", "two", "three"))
+    first.mkdir()
+    for n in (1, 2, 3):
+        (first / f"0{n}.mp3").write_bytes(b"x" * n)
+    old_id = lib.scan()[str(first)].id
+    lib.db.save_progress(old_id, 777.0)
+    for source, target in ((first, second), (second, third)):
+        target.mkdir()
+        (source / "01.mp3").rename(target / "01.mp3")
+        lib.scan()
+        (source / "02.mp3").rename(target / "02.mp3")
+        (source / "03.mp3").rename(target / "03.mp3")
+        source.rmdir()
+        if target == second:        # moved on while this one is not whole
+            (target / "01.mp3").rename(lib.tmp / "01.mp3")
+            lib.scan()
+            (lib.tmp / "01.mp3").rename(target / "01.mp3")
+    books = lib.scan()
+    assert [(p, b.id, b.position) for p, b in books.items()] == [(str(third), old_id, 777.0)]
+
+
+def test_back_from_the_trash_file_by_file(lib):
+    book, trash = lib.a / "Winter", lib.tmp / "trash"
+    book.mkdir()
+    for n in (1, 2, 3):
+        (book / f"0{n}.mp3").write_bytes(b"x" * n)
+    old_id = lib.scan()[str(book)].id
+    lib.db.save_progress(old_id, 777.0)
+    book.rename(trash)
+    assert lib.scan() == {}
+    book.mkdir()
+    for n in (1, 2):
+        (trash / f"0{n}.mp3").rename(book / f"0{n}.mp3")
+    lib.scan()
+    book.rename(lib.a / "Winter Road")
+    (trash / "03.mp3").rename(lib.a / "Winter Road" / "03.mp3")
+    books = lib.scan()
+    assert [(b.id, b.position) for b in books.values()] == [(old_id, 777.0)]
+
+
 def test_moved_after_one_file_was_deleted(lib):
     old, new = lib.a / "Winter", lib.b / "Winter"
     old.mkdir()

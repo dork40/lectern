@@ -24,7 +24,7 @@ from .jumps import JumpLogic, write_log as write_jump_log  # noqa: E402
 from .log import setup_logging  # noqa: E402
 from .mpris import MprisService  # noqa: E402
 from .player import Player  # noqa: E402
-from .scanner import OPENED_ROOT, LibraryWatcher, Scanner, build_book, candidate_for  # noqa: E402
+from .scanner import LibraryWatcher, Scanner, open_book  # noqa: E402
 from .screen import ScreenControl, SleepInhibitor  # noqa: E402
 from .sleeptimer import SleepTimer  # noqa: E402
 from .util import format_time, run_in_thread  # noqa: E402
@@ -182,19 +182,6 @@ class Application(Adw.Application):
         path = files[0].get_path() if files else None
         if not path:
             return
-        roots = self.db.folders()
-
-        def find():
-            c = candidate_for(path, roots)
-            if c is None:
-                return None
-            book = next((b for b in self.db.all_books() if b.path == c.path), None)
-            if book:
-                return book.id
-            data = build_book(c)
-            if not any(c.path.startswith(r.rstrip("/") + "/") for r in roots):
-                data["root"] = OPENED_ROOT
-            return self.db.upsert_book(data)
 
         def opened(book_id):
             book = self.db.get_book(book_id) if book_id else None
@@ -204,7 +191,8 @@ class Application(Adw.Application):
             self.emit("library-changed")
             self.play_book(book)
             self.window.open_now_playing()
-        run_in_thread(find, callback=opened, error_callback=lambda e: self.toast(f"Could not open: {e}"))
+        run_in_thread(lambda: open_book(self.db, path), callback=opened,
+                      error_callback=lambda e: self.toast(f"Could not open: {e}"))
 
     # ------------------------------------------------------------- casting
     def cast_to(self, device):

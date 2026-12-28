@@ -137,6 +137,14 @@ class Database:
         self._exec("INSERT INTO settings(key, value) VALUES(?, ?) "
                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, json.dumps(value)))
 
+    def update_setting(self, key, changes, drop=()):
+        """Change single entries of a setting that is a dict, and may be changed by another thread too."""
+        with self._lock:
+            old = self.get_setting(key) or {}
+            new = {k: v for k, v in {**old, **changes}.items() if k not in drop}
+            if new != old:
+                self.set_setting(key, new)
+
     # --------------------------------------------------------------- folders
     def folders(self):
         return [r["path"] for r in self._query("SELECT path FROM folders ORDER BY path")]
@@ -156,16 +164,24 @@ class Database:
     def hide_books(self, root):
         """Take the books of ``root`` out of the library. Those with a place, bookmarks or anything
         else from the listener are kept out of sight. Returns how many books went."""
+        ids = [r["id"] for r in self._query("SELECT id FROM books WHERE root=?", (str(root),))]
+        self.hide(ids)
+        return len(ids)
+
+    def hide(self, ids):
+        """The same for single books."""
         with self._lock:
-            n = self._conn.execute("SELECT COUNT(*) FROM books WHERE root=?", (str(root),)).fetchone()[0]
-            self._conn.execute(
+            self._conn.executemany(
                 "UPDATE books SET root=? WHERE id IN (SELECT b.id FROM books b LEFT JOIN progress p ON p.book_id = b.id "
-                f"WHERE b.root=? AND ({self._TOUCHED} OR b.rate IS NOT NULL OR b.audio IS NOT NULL "
+                f"WHERE b.id=? AND ({self._TOUCHED} OR b.rate IS NOT NULL OR b.audio IS NOT NULL "
                 "OR COALESCE(b.cover_source, '') = 'user' "
-                "OR EXISTS(SELECT 1 FROM listening l WHERE l.book_id = b.id)))", (REMOVED_ROOT, str(root)))
-            self._conn.execute("DELETE FROM books WHERE root=?", (str(root),))
+                "OR EXISTS(SELECT 1 FROM listening l WHERE l.book_id = b.id)))", [(REMOVED_ROOT, i) for i in ids])
+            self._conn.executemany("DELETE FROM books WHERE id=? AND root IS NOT ?", [(i, REMOVED_ROOT) for i in ids])
             self._conn.commit()
-            return n
+
+    def show(self, book_id, root):
+        """Bring a hidden book back."""
+        self._exec("UPDATE books SET root=? WHERE id=?", (root, book_id))
 
     # ----------------------------------------------------------------- books
     def _row_to_book(self, r):

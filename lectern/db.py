@@ -285,11 +285,13 @@ class Database:
         the id stays (progress, bookmarks, speed, edits, statistics, "last book")."""
         with self._lock:
             new = self._conn.execute("SELECT * FROM books WHERE id=?", (new_id,)).fetchone()
-            old = self._conn.execute("SELECT cover_source FROM books WHERE id=?", (old_id,)).fetchone()
+            old = self._conn.execute("SELECT cover_source, rate, audio FROM books WHERE id=?", (old_id,)).fetchone()
             if new is None or old is None:
                 return
             cols = self._SCANNED
-            if old["cover_source"] not in USER_COVER_SOURCES:
+            # the new row may be a copy that was set up already, though not listened to
+            cols += tuple(c for c in ("rate", "audio") if old[c] is None)
+            if old["cover_source"] != "user" and (old["cover_source"] != "online" or new["cover_source"] == "user"):
                 cols += ("cover_path", "cover_source")
             self._conn.execute("DELETE FROM books WHERE id=?", (new_id,))
             self._conn.execute(f"UPDATE books SET {', '.join(f'{c}=?' for c in cols)} WHERE id=?",

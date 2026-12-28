@@ -118,6 +118,113 @@ def test_opened_from_outside_then_moved_into_the_library(lib):
     assert (book.id, book.position) == (old_id, 321.0)
 
 
+@pytest.mark.parametrize("parts", [2, 4])
+def test_moved_file_by_file_with_scans_in_between(lib, parts):
+    """What a file manager does between two drives."""
+    old, new = lib.a / "Winter", lib.b / "Winter"
+    old.mkdir()
+    new.mkdir()
+    names = [f"0{n}.mp3" for n in range(1, parts + 1)]
+    for n, name in enumerate(names):
+        (old / name).write_bytes(b"x" * (100 + n))
+    old_id = lib.scan()[str(old)].id
+    lib.db.save_progress(old_id, 777.0)
+    lib.db.add_bookmark(old_id, 5.0)
+    for name in names:
+        (old / name).rename(new / name)
+        lib.scan()
+    old.rmdir()
+    books = lib.scan()
+    assert list(books) == [str(new)]
+    assert (books[str(new)].id, books[str(new)].position, len(lib.db.bookmarks(old_id))) == (old_id, 777.0, 1)
+    assert not lib.db.get_setting("shrunk")
+
+
+def test_moved_on_before_all_files_had_arrived(lib):
+    first, second, third = (lib.a / n for n in ("one", "two", "three"))
+    first.mkdir()
+    for n in (1, 2, 3):
+        (first / f"0{n}.mp3").write_bytes(b"x" * n)
+    old_id = lib.scan()[str(first)].id
+    lib.db.save_progress(old_id, 777.0)
+    for source, target in ((first, second), (second, third)):
+        target.mkdir()
+        (source / "01.mp3").rename(target / "01.mp3")
+        lib.scan()
+        (source / "02.mp3").rename(target / "02.mp3")
+        (source / "03.mp3").rename(target / "03.mp3")
+        source.rmdir()
+        if target == second:        # moved on while this one is not whole
+            (target / "01.mp3").rename(lib.tmp / "01.mp3")
+            lib.scan()
+            (lib.tmp / "01.mp3").rename(target / "01.mp3")
+    books = lib.scan()
+    assert [(p, b.id, b.position) for p, b in books.items()] == [(str(third), old_id, 777.0)]
+
+
+def test_back_from_the_trash_file_by_file(lib):
+    book, trash = lib.a / "Winter", lib.tmp / "trash"
+    book.mkdir()
+    for n in (1, 2, 3):
+        (book / f"0{n}.mp3").write_bytes(b"x" * n)
+    old_id = lib.scan()[str(book)].id
+    lib.db.save_progress(old_id, 777.0)
+    book.rename(trash)
+    assert lib.scan() == {}
+    book.mkdir()
+    for n in (1, 2):
+        (trash / f"0{n}.mp3").rename(book / f"0{n}.mp3")
+    lib.scan()
+    book.rename(lib.a / "Winter Road")
+    (trash / "03.mp3").rename(lib.a / "Winter Road" / "03.mp3")
+    books = lib.scan()
+    assert [(b.id, b.position) for b in books.values()] == [(old_id, 777.0)]
+
+
+def test_moved_after_one_file_was_deleted(lib):
+    old, new = lib.a / "Winter", lib.b / "Winter"
+    old.mkdir()
+    for n in (1, 2, 3):
+        (old / f"0{n}.mp3").write_bytes(b"x" * n)
+    old_id = lib.scan()[str(old)].id
+    lib.db.save_progress(old_id, 777.0)
+    (old / "03.mp3").unlink()
+    lib.scan()
+    old.rename(new)
+    books = lib.scan()
+    assert [(p, b.id, b.position) for p, b in books.items()] == [(str(new), old_id, 777.0)]
+
+
+def test_a_file_missing_for_a_while(lib):
+    book = lib.a / "Winter"
+    book.mkdir()
+    for n in (1, 2, 3):
+        (book / f"0{n}.mp3").write_bytes(b"x" * n)
+    lib.db.save_progress(lib.scan()[str(book)].id, 777.0)
+    (book / "03.mp3").rename(lib.tmp / "away")
+    lib.scan()
+    assert lib.db.get_setting("shrunk")
+    (lib.tmp / "away").rename(book / "03.mp3")
+    assert lib.scan()[str(book)].position == 777.0
+    assert not lib.db.get_setting("shrunk")
+
+
+def test_a_copy_that_was_set_up_keeps_that(lib):
+    """Cover, speed and sound chosen for the copy, but not listened to it."""
+    old, new = lib.a / "Winter.mp3", lib.b / "Winter.mp3"
+    old.write_bytes(b"x" * 5000)
+    lib.db.save_progress(lib.scan()[str(old)].id, 321.0)
+    shutil.copy(old, new)
+    copy = lib.scan()[str(new)]
+    lib.db.set_cover(copy.id, "/covers/mine.jpg", "user")
+    lib.db.set_rate(copy.id, 1.7)
+    lib.db.set_audio(copy.id, {"boost": 2.0})
+    old.unlink()
+    book = lib.scan()[str(new)]
+    assert (book.position, book.cover_path, book.rate, book.audio) == \
+        (321.0, "/covers/mine.jpg", 1.7, {"boost": 2.0})
+
+
 def test_two_equal_copies_moved_at_once(lib):
     lib.listened_to(lib.a / "one.mp3")
     lib.listened_to(lib.a / "two.mp3")

@@ -41,8 +41,7 @@ def make_library(root, books):
 
 
 def scan(db, root):
-    s = scanner.Scanner.__new__(scanner.Scanner)
-    s.db = db
+    s = scanner.Scanner(db)
     s._progress = lambda done, total: None
     stats = {"added": [], "updated": 0, "removed": 0, "errors": 0}
     t = time.perf_counter()

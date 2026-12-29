@@ -25,7 +25,7 @@ from .log import setup_logging  # noqa: E402
 from .mpris import MprisService  # noqa: E402
 from .paths import IS_WINDOWS, inside  # noqa: E402
 from .player import Player  # noqa: E402
-from .scanner import OPENED_ROOT, LibraryWatcher, Scanner, build_book, candidate_for  # noqa: E402
+from .scanner import LibraryWatcher, Scanner, open_book  # noqa: E402
 from .screen import ScreenControl, SleepInhibitor  # noqa: E402
 from .sleeptimer import SleepTimer  # noqa: E402
 from .util import format_time, run_in_thread  # noqa: E402
@@ -94,6 +94,7 @@ class Application(Adw.Application):
         self.player.connect("seeked", lambda p, _pos: None if p.playing else self.save_progress())
         self.player.connect("error", lambda _p, msg: self.toast(f"Playback error: {msg}"))
         self.scanner.connect("finished", self._on_scan_finished)
+        self.scanner.connect("finished", self._look_at_covers)
         self.watcher.connect("changed", lambda *_: self.scanner.scan())
         self.fetcher.connect("cover-found", self._on_cover_found)
         self.fetcher.connect("cover-missed", self._on_cover_missed)
@@ -217,29 +218,20 @@ class Application(Adw.Application):
         path = files[0].get_path() if files else None
         if not path:
             return
-        roots = self.db.folders()
-
-        def find():
-            c = candidate_for(path, roots)
-            if c is None:
-                return None
-            book = next((b for b in self.db.all_books() if b.path == c.path), None)
-            if book:
-                return book.id
-            data = build_book(c)
-            if not any(inside(c.path, r) for r in roots):
-                data["root"] = OPENED_ROOT
-            return self.db.upsert_book(data)
 
         def opened(book_id):
             book = self.db.get_book(book_id) if book_id else None
             if book is None:
                 self.toast("Lectern can't play that file")
                 return
+            loaded = self.player.book
+            if loaded and loaded.id == book.id and loaded.path != book.path:
+                self._follow_files(book)        # known, but moved since the last scan
             self.emit("library-changed")
             self.play_book(book)
             self.window.open_now_playing()
-        run_in_thread(find, callback=opened, error_callback=lambda e: self.toast(f"Could not open: {e}"))
+        run_in_thread(lambda: open_book(self.db, path), callback=opened,
+                      error_callback=lambda e: self.toast(f"Could not open: {e}"))
 
     # ------------------------------------------------------------- casting
     def cast_to(self, device):
@@ -378,6 +370,8 @@ class Application(Adw.Application):
             self.player.unload()
         self.db.remove_folder(path)
         self.watcher.watch(self.db.folders())
+        if self.db.folders():
+            self.scanner.scan()     # another folder may have the same books: they take over the place
         self.emit("library-changed")
 
     def rescan(self, full=False):
@@ -395,12 +389,48 @@ class Application(Adw.Application):
                 key = f"{book.id}|{book.title}|{book.author}"
                 if not book.cover_path and time.time() - misses.get(key, 0) > 7 * 86400:
                     self.fetcher.enqueue(book.id, book.path, book.title, book.author)
-        if self.player.book and not self.db.get_book(self.player.book.id):
-            self.player.unload()
+        playing = self.player.book
+        if playing:
+            fresh = self.db.get_book(playing.id)
+            if fresh is None:
+                self.player.unload()
+            elif fresh.path != playing.path:
+                # moved while loaded: the open file plays on, the next one is looked up in the new place
+                self._follow_files(fresh)
+            elif fresh.tracks == playing.tracks and fresh.chapters != playing.chapters:
+                # a chapters file was added, changed or removed: same audio, other chapters
+                playing.chapters = fresh.chapters
+                playing.cover_path = fresh.cover_path
+                self.sleep.chapters_replaced()
+                self.player.emit("book-changed")
+            elif fresh.cover_path != playing.cover_path:
+                playing.cover_path = fresh.cover_path
+                self.player.emit("book-changed")
         self.emit("library-changed")
         n = len(stats["added"])
         if n:
             self.toast(f"Added {n} book{'s' if n != 1 else ''} to your library")
+
+    def _look_at_covers(self, *_):
+        from .ui.cover import TEXTURES
+        run_in_thread(TEXTURES.replaced, callback=self._covers_replaced)
+
+    def _covers_replaced(self, paths):
+        """Cover images that were replaced by others with the same name."""
+        if not paths:
+            return
+        from .ui.cover import TEXTURES
+        for path in paths:
+            TEXTURES.invalidate(path)
+        if self.player.book and self.player.book.cover_path in paths:
+            self.player.emit("book-changed")
+        self.emit("library-changed")
+
+    def _follow_files(self, fresh):
+        playing = self.player.book
+        playing.path, playing.kind, playing.tracks = fresh.path, fresh.kind, fresh.tracks
+        playing.cover_path = fresh.cover_path
+        self.player.emit("book-changed")
 
     def _on_cover_found(self, _fetcher, book_id, path):
         if self.db.cover_source(book_id):  # the user picked one in the meantime

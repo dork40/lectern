@@ -1,4 +1,7 @@
-# Lectern
+# Lectern, the Python version
+
+Lectern is written in Rust since 1.0.0, see the branch [`main`](https://github.com/dork40/lectern). This branch keeps the
+Python version going; both use the same library file.
 
 A calm audiobook player for Linux and Windows, built with GTK 4, libadwaita and GStreamer.
 

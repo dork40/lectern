@@ -50,6 +50,9 @@ CREATE TABLE IF NOT EXISTS folders(path TEXT PRIMARY KEY);
 EDITABLE = ("title", "author", "narrator", "series", "series_index", "year")
 # Covers chosen by the user survive rescans; scanned ones may be refreshed.
 USER_COVER_SOURCES = ("online", "user")
+# Root of books whose files are gone or whose library folder was removed. They are not shown; the
+# scanner gives them back with everything the listener left in them when the files turn up again.
+REMOVED_ROOT = "(removed)"
 
 DEFAULT_SETTINGS = {
     "skip_back": 60,
@@ -134,6 +137,14 @@ class Database:
         self._exec("INSERT INTO settings(key, value) VALUES(?, ?) "
                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, json.dumps(value)))
 
+    def update_setting(self, key, changes, drop=()):
+        """Change single entries of a setting that is a dict, and may be changed by another thread too."""
+        with self._lock:
+            old = self.get_setting(key) or {}
+            new = {k: v for k, v in {**old, **changes}.items() if k not in drop}
+            if new != old:
+                self.set_setting(key, new)
+
     # --------------------------------------------------------------- folders
     def folders(self):
         return [r["path"] for r in self._query("SELECT path FROM folders ORDER BY path")]
@@ -143,7 +154,34 @@ class Database:
 
     def remove_folder(self, path):
         self._exec("DELETE FROM folders WHERE path=?", (str(path),))
-        self._exec("DELETE FROM books WHERE root=?", (str(path),))
+        self.hide_books(path)
+
+    # Listened to, edited or set up in some way (b = books, p = progress)
+    _TOUCHED = ("(COALESCE(p.position, 0) != 0 OR COALESCE(p.last_played, 0) != 0 OR COALESCE(p.finished, 0) != 0 "
+                "OR COALESCE(b.overrides, '{}') != '{}' "
+                "OR EXISTS(SELECT 1 FROM bookmarks m WHERE m.book_id = b.id))")
+
+    def hide_books(self, root):
+        """Take the books of ``root`` out of the library. Those with a place, bookmarks or anything
+        else from the listener are kept out of sight. Returns how many books went."""
+        ids = [r["id"] for r in self._query("SELECT id FROM books WHERE root=?", (str(root),))]
+        self.hide(ids)
+        return len(ids)
+
+    def hide(self, ids):
+        """The same for single books."""
+        with self._lock:
+            self._conn.executemany(
+                "UPDATE books SET root=? WHERE id IN (SELECT b.id FROM books b LEFT JOIN progress p ON p.book_id = b.id "
+                f"WHERE b.id=? AND ({self._TOUCHED} OR b.rate IS NOT NULL OR b.audio IS NOT NULL "
+                "OR COALESCE(b.cover_source, '') = 'user' "
+                "OR EXISTS(SELECT 1 FROM listening l WHERE l.book_id = b.id)))", [(REMOVED_ROOT, i) for i in ids])
+            self._conn.executemany("DELETE FROM books WHERE id=? AND root IS NOT ?", [(i, REMOVED_ROOT) for i in ids])
+            self._conn.commit()
+
+    def show(self, book_id, root):
+        """Bring a hidden book back."""
+        self._exec("UPDATE books SET root=? WHERE id=?", (root, book_id))
 
     # ----------------------------------------------------------------- books
     def _row_to_book(self, r):
@@ -162,13 +200,13 @@ class Database:
             overrides=overrides, **fields)
 
     _SELECT = ("SELECT b.*, p.position, p.last_played, p.finished FROM books b "
-               "LEFT JOIN progress p ON p.book_id = b.id")
+               f"LEFT JOIN progress p ON p.book_id = b.id WHERE b.root IS NOT '{REMOVED_ROOT}'")
 
     def all_books(self):
         return [self._row_to_book(r) for r in self._query(self._SELECT)]
 
     def get_book(self, book_id):
-        rows = self._query(self._SELECT + " WHERE b.id=?", (book_id,))
+        rows = self._query(self._SELECT + " AND b.id=?", (book_id,))
         return self._row_to_book(rows[0]) if rows else None
 
     def known_books(self, root):
@@ -176,8 +214,20 @@ class Database:
         return {r["path"]: (r["id"], r["signature"])
                 for r in self._query("SELECT id, path, signature FROM books WHERE root=?", (str(root),))}
 
+    def files(self, root):
+        """{path: audio files} of the books scanned from ``root``."""
+        return {r["path"]: [t["path"] for t in json.loads(r["tracks"] or "[]")] for r in self._query(
+            "SELECT path, tracks FROM books WHERE root=?", (str(root),))}
+
+    def covers(self, root):
+        """{id: (cover path, source)} for books scanned from ``root``."""
+        return {r["id"]: (r["cover_path"], r["cover_source"]) for r in self._query(
+            "SELECT id, cover_path, cover_source FROM books WHERE root=?", (str(root),))}
+
     def roots(self):
-        return [r["root"] for r in self._query("SELECT DISTINCT root FROM books")]
+        """Where the books in the library come from."""
+        return [r["root"] for r in self._query("SELECT DISTINCT root FROM books WHERE root IS NOT ?",
+                                               (REMOVED_ROOT,))]
 
     def upsert_book(self, data):
         """Insert or update a scanned book. Returns its id.
@@ -211,32 +261,62 @@ class Database:
             self._conn.commit()
             return book_id
 
+    def untouched(self):
+        """{fingerprint: {id: path}} of the books nobody has listened to or edited yet, oldest first."""
+        out = {}
+        for r in self._query(
+                "SELECT b.id, b.path, b.fingerprint FROM books b LEFT JOIN progress p ON p.book_id = b.id "
+                f"WHERE b.root IS NOT ? AND NOT {self._TOUCHED} ORDER BY b.id", (REMOVED_ROOT,)):
+            out.setdefault(r["fingerprint"], {})[r["id"]] = r["path"]
+        return out
+
+    def fingerprints(self):
+        """{id: (path, fingerprint)} of all books, last listened to first."""
+        return {r["id"]: (r["path"], r["fingerprint"]) for r in self._query(
+            "SELECT b.id, b.path, b.fingerprint FROM books b LEFT JOIN progress p ON p.book_id = b.id "
+            "ORDER BY COALESCE(p.last_played, 0) DESC, b.id")}
+
+    # what a scan finds out about a book; the rest of the row belongs to the listener
+    SCANNED = ("path", "root", "kind", "title", "author", "narrator", "series", "series_index", "year",
+                "duration", "tracks", "chapters", "signature", "fingerprint")
+
     def adopt(self, old_id, new_id):
-        """A book moved on disk: carry progress, edits, audio and cover over to its new row."""
+        """A book moved on disk: its old row takes over the new place, so everything that hangs on
+        the id stays (progress, bookmarks, speed, edits, statistics, "last book")."""
         with self._lock:
-            old = self._conn.execute("SELECT * FROM books WHERE id=?", (old_id,)).fetchone()
-            if old is None:
+            new = self._conn.execute("SELECT * FROM books WHERE id=?", (new_id,)).fetchone()
+            old = self._conn.execute("SELECT cover_source, rate, audio FROM books WHERE id=?", (old_id,)).fetchone()
+            if new is None or old is None:
                 return
-            self._conn.execute("UPDATE books SET overrides=?, audio=?, added=? WHERE id=?",
-                               (old["overrides"], old["audio"], old["added"], new_id))
-            if old["cover_source"] in USER_COVER_SOURCES:
-                self._conn.execute("UPDATE books SET cover_path=?, cover_source=? WHERE id=?",
-                                   (old["cover_path"], old["cover_source"], new_id))
-            self._conn.execute("DELETE FROM progress WHERE book_id=?", (new_id,))
-            self._conn.execute("UPDATE progress SET book_id=? WHERE book_id=?", (new_id, old_id))
-            self._conn.execute("DELETE FROM books WHERE id=?", (old_id,))
+            cols = self.SCANNED
+            # the new row may be a copy that was set up already, though not listened to
+            cols += tuple(c for c in ("rate", "audio") if old[c] is None)
+            if old["cover_source"] != "user" and (old["cover_source"] != "online" or new["cover_source"] == "user"):
+                cols += ("cover_path", "cover_source")
+            self._conn.execute("DELETE FROM books WHERE id=?", (new_id,))
+            self._conn.execute(f"UPDATE books SET {', '.join(f'{c}=?' for c in cols)} WHERE id=?",
+                               (*(new[c] for c in cols), old_id))
             self._conn.commit()
 
-    def fingerprints(self, ids):
-        if not ids:
-            return {}
-        q = ",".join("?" * len(ids))
-        return {r["id"]: r["fingerprint"] for r in self._query(f"SELECT id, fingerprint FROM books WHERE id IN ({q})", tuple(ids))}
+    def row(self, book_id):
+        """The stored row of a book as a dict, as detach() takes it."""
+        return dict(self._query("SELECT * FROM books WHERE id=?", (book_id,))[0])
 
-    def delete_books(self, ids):
+    def detach(self, old, data):
+        """Another book was put in the place of one: ``old`` is its row from before, ``data`` the new
+        book. The old one keeps its id and everything that hangs on it, out of sight (root REMOVED_ROOT,
+        path "<path>::was <id>") until its files turn up again and adopt() gives it their place.
+        Returns the id of the new book."""
+        cols = [c for c in self.SCANNED if c not in ("path", "root")] + ["cover_path", "cover_source"]
         with self._lock:
-            self._conn.executemany("DELETE FROM books WHERE id=?", [(i,) for i in ids])
-            self._conn.commit()
+            try:
+                self._conn.execute(
+                    f"UPDATE books SET path=?, root=?, {', '.join(f'{c}=?' for c in cols)} WHERE id=?",
+                    (f"{old['path']}::was {old['id']}", REMOVED_ROOT, *(old[c] for c in cols), old["id"]))
+                return self.upsert_book(data)       # saves both
+            except BaseException:
+                self._conn.rollback()
+                raise
 
     def set_cover(self, book_id, path, source):
         self._exec("UPDATE books SET cover_path=?, cover_source=? WHERE id=?", (path, source, book_id))
@@ -291,17 +371,22 @@ class Database:
     def listening_by_book(self, limit=5):
         return [(r["book_id"], r["title"], r["s"]) for r in self._query(
             "SELECT l.book_id, COALESCE(b.title, 'Removed book') AS title, SUM(l.seconds) AS s "
-            "FROM listening l LEFT JOIN books b ON b.id = l.book_id "
+            f"FROM listening l LEFT JOIN books b ON b.id = l.book_id AND b.root IS NOT '{REMOVED_ROOT}' "
             "GROUP BY l.book_id HAVING s >= 60 ORDER BY s DESC LIMIT ?", (limit,))]
 
     def finished_count(self):
-        return self._query("SELECT COUNT(*) AS n FROM progress WHERE finished=1")[0]["n"]
+        return self._query("SELECT COUNT(*) AS n FROM progress p JOIN books b ON b.id = p.book_id "
+                           "WHERE p.finished=1 AND b.root IS NOT ?", (REMOVED_ROOT,))[0]["n"]
 
     # -------------------------------------------------------------- progress
     def set_last_played(self, book_id, when):
         with self._lock:
             self._conn.execute("UPDATE progress SET last_played=? WHERE book_id=?", (when, book_id))
             self._conn.commit()
+
+    def last_played(self, book_id):
+        rows = self._query("SELECT last_played FROM progress WHERE book_id=?", (book_id,))
+        return rows[0]["last_played"] if rows else 0
 
     def save_progress(self, book_id, position, finished=None, touch=True):
         with self._lock:

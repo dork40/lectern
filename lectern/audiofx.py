@@ -255,6 +255,45 @@ class SilenceSkipper:
         return Gst.PadProbeReturn.DROP
 
 
+class FreshStart:
+    """Makes ``pitch`` begin every file at zero.
+
+    It goes on counting its output time from the file before (it only starts over after a flush), so
+    in a gapless change the next file came late by everything played so far: as long a silence as the
+    previous file. When a new stream arrives, the element gets its last samples out (EOS) and is
+    flushed; neither event leaves it.
+    """
+
+    def __init__(self, element):
+        self._sink = element.get_static_pad("sink")
+        self._played = False     # something went through since the last fresh start
+        self._inside = False     # the events passing right now are ours
+        kinds = Gst.PadProbeType.EVENT_DOWNSTREAM | Gst.PadProbeType.EVENT_FLUSH
+        self._sink.add_probe(kinds, self._on_sink_event)
+        element.get_static_pad("src").add_probe(kinds, self._on_src_event)
+
+    def _on_sink_event(self, pad, info):
+        kind = info.get_event().type
+        if self._inside:
+            return Gst.PadProbeReturn.OK
+        if kind == Gst.EventType.SEGMENT:
+            self._played = True
+        elif kind == Gst.EventType.STREAM_START and self._played:
+            self._played = False
+            self._inside = True
+            try:
+                pad.send_event(Gst.Event.new_eos())
+                pad.send_event(Gst.Event.new_flush_stop(False))
+            finally:
+                self._inside = False
+        return Gst.PadProbeReturn.OK
+
+    def _on_src_event(self, _pad, info):
+        if self._inside and info.get_event().type in (Gst.EventType.EOS, Gst.EventType.FLUSH_STOP):
+            return Gst.PadProbeReturn.DROP
+        return Gst.PadProbeReturn.OK
+
+
 class EffectsChain:
     def __init__(self, use_ladspa=None):
         self.bin = Gst.Bin.new("lectern-fx")
@@ -287,6 +326,7 @@ class EffectsChain:
             if name:
                 setattr(self, name, el)
         self.has_pitch_correction = self.tempo is not None
+        self._fresh_start = FreshStart(self.shifter) if self.shifter is not None else None
         self.skipper = None
         if self.s16 is not None and self.silence is not None:
             self.s16.set_property("caps", Gst.Caps.from_string("audio/x-raw,format=S16LE,layout=interleaved"))

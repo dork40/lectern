@@ -257,7 +257,7 @@ class CoverPickerDialog(Adw.Dialog):
 
         def work():
             data, mime = covers.fetch_image(result.full_urls)
-            return covers.save_to_cache(book.path, data, mime)
+            return covers.save_to_cache(book.id, book.path, data, mime)
 
         def done(path):
             TEXTURES.invalidate(path)
@@ -292,7 +292,7 @@ def choose_cover_file(app, book, parent, on_done=None):
             return
         data = Path(f.get_path()).read_bytes()
         mime = covers.sniff_mime(data) or "image/jpeg"
-        path = covers.save_to_cache(book.path, data, mime)
+        path = covers.save_to_cache(book.id, book.path, data, mime)
         app.set_cover(book.id, path, "user")
         if on_done:
             on_done()
@@ -516,7 +516,8 @@ class PreferencesDialog(Adw.PreferencesDialog):
 
     def _remove(self, path):
         alert = Adw.AlertDialog(heading="Remove Folder?",
-                                body="Its books disappear from the library. Your files are not touched.")
+                                body="Its books disappear from the library. Your files are not touched, and your "
+                                     "place in the books comes back if you add them again.")
         alert.add_response("cancel", "Cancel")
         alert.add_response("remove", "Remove")
         alert.set_response_appearance("remove", Adw.ResponseAppearance.DESTRUCTIVE)

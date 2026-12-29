@@ -67,6 +67,7 @@ class Player(GObject.Object):
         self._at_end = False
         self._tick_id = 0
         self._gapless_next = None     # track index queued by about-to-finish
+        self._failed = False          # the file couldn't be opened or read on
         self.remote = None            # cast/renderer session while playing on another device
         self.output = None            # AirPlay: we keep playing, but into another device's audio feed
         self._output_anchor = 0.0     # AirPlay: where the TV (re)started playing from
@@ -168,6 +169,8 @@ class Player(GObject.Object):
             self.output.on_play()
         if self.remote is not None:
             self.remote.play()
+        elif self._failed:            # the file may be back, or in another place now
+            self._open_track(self.track_index, self._pending_seek)
         elif self._pending_seek is None:
             self.pipeline.set_state(Gst.State.PLAYING)
         self._update_tick()
@@ -428,6 +431,7 @@ class Player(GObject.Object):
 
     def _open_track(self, idx, local):
         self._gapless_next = None
+        self._failed = False
         self.track_index = idx
         track = self.book.tracks[idx]
         self.pipeline.set_state(Gst.State.READY)
@@ -465,6 +469,10 @@ class Player(GObject.Object):
             err, debug = msg.parse_error()
             log.error("playback error: %s (%s)", err.message, debug)
             self._want_playing = False
+            if self.book and self.remote is None:
+                self._failed = True
+                if self._pending_seek is None:      # stay where the sound stopped
+                    self._pending_seek = max(0.0, self._last_pos - self.book.tracks[self.track_index].offset)
             self.pipeline.set_state(Gst.State.PAUSED)
             self._update_tick()
             self.emit("state-changed")

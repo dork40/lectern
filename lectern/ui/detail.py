@@ -6,7 +6,7 @@ from .bookmarks import BookmarkList
 from .cover import CoverImage
 from .library import time_left_text
 from .nowplaying import on_screen
-from .widgets import TimerIndicator
+from .widgets import TimerIndicator, move_bar
 
 
 class BookDetailPage(Adw.NavigationPage):
@@ -99,6 +99,7 @@ class BookDetailPage(Adw.NavigationPage):
             (app.player, app.player.connect("chapter-changed", lambda *_: self._sync_playing())),
             (app.player, app.player.connect("position-changed", self._on_position)),
             (app, app.connect("book-updated", self._on_book_updated)),
+            (app, app.connect("library-changed", self._on_library_changed)),
             (app, app.connect("bookmarks-changed", self._on_bookmarks_changed)),
         ]
         self.connect("hidden", self._on_hidden)
@@ -122,6 +123,17 @@ class BookDetailPage(Adw.NavigationPage):
             if fresh:
                 self.book = fresh
                 self._fill()
+
+    def _on_library_changed(self, _app):
+        """After a scan: a chapters file or a cover may have been added, changed or removed."""
+        fresh = self.app.db.get_book(self.book.id)
+        # compared with the rows: the player may share self.book and have changed it already
+        if fresh and fresh.chapters != [row.chapter for row in self._chapter_rows]:
+            self.book = fresh
+            self._fill()
+        elif fresh:
+            self.book.cover_path = fresh.cover_path
+            self.cover.set_book(fresh)
 
     def _fill(self):
         b = self.book
@@ -198,7 +210,7 @@ class BookDetailPage(Adw.NavigationPage):
                 self._sync_progress()
 
     def _sync_progress(self, *_a):
-        self.progress.set_fraction(self.book.progress)
+        move_bar(self.progress, self.book.progress)
         self.left_label.set_label(time_left_text(self.book))
 
     def _on_play(self, _btn):

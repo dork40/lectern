@@ -126,6 +126,7 @@ class MediaServer:
 
     def __init__(self, port=PORT):
         self._files = {}          # token -> path
+        self._written = {}        # token -> when that file was last written
         self._streams = {}        # token -> (path, start, rate, effects)
         self.stream_requests = {} # token -> monotonic time the device first fetched it
         self.last_request = 0.0
@@ -235,15 +236,21 @@ class MediaServer:
             old.server_close()
 
     def register(self, path):
+        # another picture in the same file gets another address: devices keep what they have fetched
+        try:
+            written = os.stat(path).st_mtime_ns
+        except OSError:
+            written = None
         for token, p in self._files.items():
-            if p == path:
+            if p == path and self._written.get(token) == written:
                 return token
         token = secrets.token_urlsafe(18) + os.path.splitext(path)[1].lower()
-        self._files[token] = path
+        self._files[token], self._written[token] = path, written
         return token
 
     def clear(self):
         self._files.clear()
+        self._written.clear()
         self._streams.clear()
         self.stream_requests.clear()
 

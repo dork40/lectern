@@ -72,7 +72,7 @@ def library(folders, show):
         there = {d["path"]: d for d in theirs}
         for d in mine:
             other = there.get(d["path"], d)
-            fields = [k for k in d if k in other and d[k] != other[k]]
+            fields = [k for k in d if d[k] != other[k]]
             if fields:
                 bad += 1
                 print(f"different: {', '.join(fields)}")

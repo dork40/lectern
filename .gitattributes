@@ -1,0 +1,3 @@
+# the language bar: the Python version is kept to compare with
+lectern/** linguist-vendored
+tests/** linguist-vendored

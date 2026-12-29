@@ -33,11 +33,11 @@ makepkg -si --needed --cleanbuild
 # A running Lectern still has the old code loaded: quit it cleanly (it saves your
 # position on quit) and start the new version.
 was_running=false
-if pgrep -f "/usr/bin/lectern" >/dev/null; then
+if pgrep -u "$USER" -x lectern >/dev/null; then
   was_running=true
   gdbus call --session -d org.mpris.MediaPlayer2.lectern -o /org/mpris/MediaPlayer2 \
     -m org.mpris.MediaPlayer2.Quit >/dev/null 2>&1 || true
-  for _ in $(seq 20); do pgrep -f "/usr/bin/lectern" >/dev/null || break; sleep 0.25; done
+  for _ in $(seq 20); do pgrep -u "$USER" -x lectern >/dev/null || break; sleep 0.25; done
 fi
 
 # Chromecast: the TV/speaker streams the audio from this computer on TCP port 8765.

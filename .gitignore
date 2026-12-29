@@ -4,10 +4,13 @@ __pycache__/
 build/
 dist/
 *.egg-info/
-src/
+/src/
 pkg/
 *.pkg.tar.zst
 
 # Notes about one particular setup, not part of the project
 docs/session-notes-*
 *.bak*
+
+# Rust
+/target/

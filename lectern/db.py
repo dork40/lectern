@@ -277,7 +277,7 @@ class Database:
             "ORDER BY COALESCE(p.last_played, 0) DESC, b.id")}
 
     # what a scan finds out about a book; the rest of the row belongs to the listener
-    _SCANNED = ("path", "root", "kind", "title", "author", "narrator", "series", "series_index", "year",
+    SCANNED = ("path", "root", "kind", "title", "author", "narrator", "series", "series_index", "year",
                 "duration", "tracks", "chapters", "signature", "fingerprint")
 
     def adopt(self, old_id, new_id):
@@ -288,7 +288,7 @@ class Database:
             old = self._conn.execute("SELECT cover_source, rate, audio FROM books WHERE id=?", (old_id,)).fetchone()
             if new is None or old is None:
                 return
-            cols = self._SCANNED
+            cols = self.SCANNED
             # the new row may be a copy that was set up already, though not listened to
             cols += tuple(c for c in ("rate", "audio") if old[c] is None)
             if old["cover_source"] != "user" and (old["cover_source"] != "online" or new["cover_source"] == "user"):
@@ -304,9 +304,10 @@ class Database:
 
     def detach(self, old, data):
         """Another book was put in the place of one: ``old`` is its row from before, ``data`` the new
-        book. The old one keeps its id and everything that hangs on it, out of sight until adopt()
-        gives it its new place. Returns the id of the new book."""
-        cols = [c for c in self._SCANNED if c not in ("path", "root")] + ["cover_path", "cover_source"]
+        book. The old one keeps its id and everything that hangs on it, out of sight (root REMOVED_ROOT,
+        path "<path>::was <id>") until its files turn up again and adopt() gives it their place.
+        Returns the id of the new book."""
+        cols = [c for c in self.SCANNED if c not in ("path", "root")] + ["cover_path", "cover_source"]
         with self._lock:
             try:
                 self._conn.execute(
@@ -382,6 +383,10 @@ class Database:
         with self._lock:
             self._conn.execute("UPDATE progress SET last_played=? WHERE book_id=?", (when, book_id))
             self._conn.commit()
+
+    def last_played(self, book_id):
+        rows = self._query("SELECT last_played FROM progress WHERE book_id=?", (book_id,))
+        return rows[0]["last_played"] if rows else 0
 
     def save_progress(self, book_id, position, finished=None, touch=True):
         with self._lock:

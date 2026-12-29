@@ -5,7 +5,7 @@ from pathlib import Path
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
 
 from ..util import format_duration, natural_key
-from .cover import CoverImage
+from .cover import TEXTURES, CoverImage
 from .nowplaying import on_screen
 from .widgets import TimerIndicator
 
@@ -388,7 +388,8 @@ class LibraryPage(Adw.NavigationPage):
 
     def _cache_key(self, view, b):
         size = self.tile_size if view == "grid" else 0
-        return (view, size, b.id, b.title, b.author, b.narrator, b.series, b.series_index, b.cover_path)
+        return (view, size, b.id, b.title, b.author, b.narrator, b.series, b.series_index, b.cover_path,
+                TEXTURES.version(b.cover_path))
 
     def _cached(self, b, make):
         """Reuse the widget for a book across rebuilds (searching re-attaches, never re-creates)."""

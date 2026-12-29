@@ -671,10 +671,10 @@ class AirPlayOutput:
         self._sent_volume = None
         self._watchdog = 0
         self._sent_meta = None          # (book id, title) last sent
-        self._pict_book = None          # book whose cover OwnTone holds
+        self._pict_cover = None         # the cover OwnTone holds, see _cover()
         self._pict_time = 0.0
         self._meta_timer = 0
-        self._cover_book = None         # book whose cover file is beside the pipe
+        self._file_cover = None         # the cover whose file is beside the pipe
 
     def make_sink(self):
         import gi
@@ -739,19 +739,27 @@ class AirPlayOutput:
             GLib.source_remove(self._meta_timer)
         self._meta_timer = GLib.timeout_add(int(delay * 1000), self._send_metadata_now)
 
+    @staticmethod
+    def _cover(book):
+        """Another value for another book, for another cover of the same book, and for an image that
+        was replaced by one with the same name."""
+        from .ui.cover import TEXTURES
+        return book.id, book.cover_path, TEXTURES.version(book.cover_path)
+
     def _send_metadata_now(self):
         self._meta_timer = 0
         p = getattr(self, "_player", None)
         if p is None or p.book is None:
             return False
-        if self._cover_book != p.book.id:
-            self._cover_book = p.book.id
+        shown = self._cover(p.book)
+        if self._file_cover != shown:
+            self._file_cover = shown
             self._meta_pool.submit(self.owntone.set_cover, p.book.cover_path)
         if self.meta_writer is None:
             return False
         book, ch = p.book, p.chapter
         title = ch.title if ch is not None and len(book.chapters) > 1 else book.title
-        with_pict = self._pict_book != book.id
+        with_pict = self._pict_cover != shown
         if with_pict and time.monotonic() - self._pict_time < PICT_SPACING:
             self.send_metadata(PICT_SPACING - (time.monotonic() - self._pict_time))
             return False
@@ -760,7 +768,7 @@ class AirPlayOutput:
             return False
         self._sent_meta = key
         if with_pict:
-            self._pict_book, self._pict_time = book.id, time.monotonic()
+            self._pict_cover, self._pict_time = shown, time.monotonic()
             # OwnTone tells the TV about a cover only on the next metadata change
             # after it has stored it, so follow up with the text once more.
             from gi.repository import GLib
@@ -786,7 +794,7 @@ class AirPlayOutput:
     def on_play(self):
         self._submit(self.owntone.call, "PUT", "/player/play")
         # OwnTone deletes the cover when it pauses; the text resend makes it tell the TV again
-        self._pict_book = self._sent_meta = None
+        self._pict_cover = self._sent_meta = None
         self.send_metadata(0.3)
 
     def on_pause(self):

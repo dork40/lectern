@@ -29,11 +29,18 @@ def display_scale():
     return _scale
 
 
+def _written(path):
+    """When the image was last written, None if it isn't there."""
+    try:
+        return os.path.getmtime(path)
+    except OSError:
+        return None
+
+
 def _thumbnail(path, size):
     """Scaled pixbuf for a cover, via a disk cache (decoding a 3000 px cover every launch is slow)."""
-    try:
-        mtime = os.path.getmtime(path)
-    except OSError:
+    mtime = _written(path)
+    if mtime is None:
         raise GLib.Error("cover file missing")
     key = hashlib.sha1(f"{path}|{mtime}|{size}".encode()).hexdigest()
     cached = THUMB_CACHE / f"{key}.png"
@@ -97,6 +104,8 @@ class TextureCache:
         self._textures = {}   # (path, size) -> texture | None
         self._colors = {}     # path -> (r, g, b)
         self._waiting = {}    # (path, size) -> [callbacks]
+        self._written = {}    # path -> when the image was written that is shown
+        self._replaced = {}   # path -> how often another image took its place
 
     def lookup(self, path, size):
         return self._textures.get((path, size))
@@ -108,6 +117,18 @@ class TextureCache:
         for key in [k for k in self._textures if k[0] == path]:
             del self._textures[key]
         self._colors.pop(path, None)
+        self._written.pop(path, None)
+        self._replaced[path] = self.version(path) + 1
+
+    def version(self, path):
+        """Another number after the image was replaced, for widgets that are kept."""
+        return self._replaced.get(path, 0)
+
+    def replaced(self):
+        """Paths of loaded covers whose image is another one now. Looks at the disk, so not for the
+        main loop. A cover that is gone stays: its drive may only be unplugged."""
+        return [path for path, before in self._written.copy().items()
+                if _written(path) not in (None, before)]
 
     def load(self, path, size, callback):
         """callback(texture_or_None) on the main loop (possibly immediately)."""
@@ -123,6 +144,7 @@ class TextureCache:
 
     def _work(self, path, size):
         texture = color = None
+        written = _written(path)
         try:
             pb = _thumbnail(path, size)
             texture = _pixbuf_to_texture(pb)
@@ -134,6 +156,7 @@ class TextureCache:
         def deliver():
             key = (path, size)
             self._textures[key] = texture
+            self._written.setdefault(path, written)     # the oldest of several sizes
             if color:
                 self._colors[path] = color
             for cb in self._waiting.pop(key, []):

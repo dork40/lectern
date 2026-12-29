@@ -246,10 +246,12 @@ def fetch_image(urls, min_bytes=2048):
     raise ValueError("no usable image found")
 
 
-def save_to_cache(book_path, data, mime):
+def save_to_cache(book_id, book_path, data, mime):
+    """Replaces the last one of this book. Not by the path alone: another book may be in the old
+    place of one that was moved and still has its cover."""
     COVER_CACHE.mkdir(parents=True, exist_ok=True)
     ext = {"image/png": ".png", "image/webp": ".webp"}.get(mime, ".jpg")
-    digest = hashlib.sha1(book_path.encode()).hexdigest()
+    digest = hashlib.sha1(f"{book_id} {book_path}".encode()).hexdigest()
     for old in COVER_CACHE.glob(f"{digest}-*"):
         old.unlink(missing_ok=True)
     dest = COVER_CACHE / f"{digest}-{int(time.time())}{ext}"
@@ -288,7 +290,7 @@ class CoverFetcher(GObject.Object):
                     GLib.idle_add(lambda b=book_id: (self.emit("cover-missed", b), False)[1])
                     continue
                 data, mime = fetch_image(match.full_urls)
-                dest = save_to_cache(path, data, mime)
+                dest = save_to_cache(book_id, path, data, mime)
                 log.info("cover for %r from %s (score %.2f)", title, match.source, match.score)
                 GLib.idle_add(lambda b=book_id, d=dest: (self.emit("cover-found", b, d), False)[1])
             except NetworkError:

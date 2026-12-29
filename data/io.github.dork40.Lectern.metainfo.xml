@@ -44,23 +44,33 @@
   </keywords>
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/dork40/lectern/v0.10.0/docs/screenshots/library.png</image>
+      <image>https://raw.githubusercontent.com/dork40/lectern/v0.10.1/docs/screenshots/library.png</image>
       <caption>Your library, with covers found automatically</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/dork40/lectern/v0.10.0/docs/screenshots/now-playing.png</image>
+      <image>https://raw.githubusercontent.com/dork40/lectern/v0.10.1/docs/screenshots/now-playing.png</image>
       <caption>Now playing</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/dork40/lectern/v0.10.0/docs/screenshots/book.png</image>
+      <image>https://raw.githubusercontent.com/dork40/lectern/v0.10.1/docs/screenshots/book.png</image>
       <caption>A book's chapters and bookmarks</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/dork40/lectern/v0.10.0/docs/screenshots/sleep-timer.png</image>
+      <image>https://raw.githubusercontent.com/dork40/lectern/v0.10.1/docs/screenshots/sleep-timer.png</image>
       <caption>Sleep timer</caption>
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.10.1" date="2026-12-28">
+      <description>
+        <ul>
+          <li>Books keep your place, bookmarks and speed when you move or rename them, rename or remove a library folder, or unplug the drive they are on</li>
+          <li>A book opened from a USB stick keeps its place too, and no long silence between the files of a book any more</li>
+          <li>New covers and chapter files beside a book show up without a full rescan</li>
+          <li>Adding a big folder of books is much faster, and the window draws less while playing</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.10.0" date="2026-12-22">
       <description>
         <ul>

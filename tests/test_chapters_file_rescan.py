@@ -213,7 +213,8 @@ def test_open_book_page_shows_the_new_chapters(lib, shared):
     detail = pytest.importorskip("lectern.ui.detail")
     path = lib.add("Winter/Winter.mp3")
     lib.scan()
-    page = SimpleNamespace(app=SimpleNamespace(db=lib.db), book=lib.book(path), fills=0)
+    page = SimpleNamespace(app=SimpleNamespace(db=lib.db), book=lib.book(path), fills=0,
+                           cover=SimpleNamespace(set_book=lambda _b: None))
 
     def fill():
         page.fills += 1

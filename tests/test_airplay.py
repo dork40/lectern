@@ -1,5 +1,5 @@
 """AirPlay pairing and helpers. The pairing test talks to pyatv's simulated AirPlay
-device (a test-only dependency); it is skipped if pyatv isn't installed."""
+device (a test-only dependency); only that one is skipped if pyatv isn't installed."""
 import asyncio
 import os
 import threading
@@ -78,11 +78,9 @@ def test_audio_pipe_paces_playback_without_dropping(tmp_path):
     os.close(fd)
 
 
-pyatv = pytest.importorskip("pyatv")
-
-
 @pytest.fixture
 def fake_tv():
+    pytest.importorskip("pyatv")
     from pyatv.protocols.airplay.server_auth import AirPlayServerAuth, BaseAirPlayServerAuth
     from pyatv.support.http import BasicHttpServer, http_server
     loop = asyncio.new_event_loop()
@@ -162,7 +160,7 @@ def test_cover_sent_once_per_book_and_again_after_resume(tmp_path, monkeypatch):
     out._send_metadata_now()
     assert b"50494354" in sent[0] and b"50494354" not in sent[1]       # "PICT" hex code
     out._pict_time -= airplay.PICT_SPACING
-    out._pict_book = out._sent_meta = None                             # what on_play does
+    out._pict_cover = out._sent_meta = None                            # what on_play does
     out._send_metadata_now()
     assert len(sent) == 3 and b"50494354" in sent[2]
     os.close(out.audio_fd)

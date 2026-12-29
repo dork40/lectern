@@ -27,7 +27,8 @@ def main():
     b = Bench(str(Path(sys.argv[1]).resolve()), "python")
     b.env["HOME"] = str(b.tmp)
     b.env.pop("LECTERN_NON_UNIQUE")
-    b.env["CARGO_HOME"] = os.environ.get("CARGO_HOME") or str(Path.home() / ".cargo")
+    for var, folder in (("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup")):      # `start` builds
+        b.env[var] = os.environ.get(var) or str(Path.home() / folder)
     # `start` drops LECTERN_*, so the sound goes nowhere by GStreamer's own means
     b.env["GST_PLUGIN_FEATURE_RANK"] = "pulsesink:NONE,pipewiresink:NONE,alsasink:NONE,jackaudiosink:NONE,osssink:NONE,fakeaudiosink:MAX"
     old, new = b.tmp / "data/lectern", b.tmp / "data/lectern-preview"

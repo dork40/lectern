@@ -32,6 +32,6 @@ pkgbase = lectern
 	options = !lto
 	options = !debug
 	source = lectern-1.0.0.tar.gz::https://github.com/dork40/lectern/archive/refs/tags/v1.0.0.tar.gz
-	sha256sums = SKIP
+	sha256sums = 687607304216ec7ed1850fc93b829ab21abc8e32a197e9923e074be756320762
 
 pkgname = lectern

@@ -34,7 +34,7 @@ pkgbase = lectern
 	optdepends = playerctl: control playback from the command line
 	optdepends = owntone-server: AirPlay TVs and speakers, e.g. Roku TVs (AUR)
 	optdepends = avahi: needed by OwnTone to find AirPlay devices
-	source = lectern-0.10.2.tar.gz::https://github.com/dork40/lectern/archive/refs/tags/v0.10.1.tar.gz
+	source = lectern-0.10.2.tar.gz::https://github.com/dork40/lectern/archive/refs/tags/v0.10.2.tar.gz
 	sha256sums = edf5d839ce32b7ea732059a165bec52fae1c380606e739c3d188eb6ba5390e1e
 
 pkgname = lectern

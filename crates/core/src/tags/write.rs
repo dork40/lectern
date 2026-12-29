@@ -33,6 +33,9 @@ impl Change<'_> {
 
 /// Change the file at this path.
 pub fn write(path: &str, change: &Change) -> Result<()> {
+    if crate::consts::PREVIEW {
+        return Err("the preview doesn't change audio files".into());
+    }
     let path = std::fs::canonicalize(path)?; // the file itself, not a link to it
     let name = path.to_str().ok_or("the file has an unreadable name")?;
     let mut src = Source::open(name)?;

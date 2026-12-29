@@ -176,21 +176,28 @@ Android does.
 | C5 | AirPlay through OwnTone, pairing with a code | airplay.py | done | against stand-ins for the TV and OwnTone: `plays_over_airplay`, `compare_pairings.py` (also with pyatv's simulated TV); not tried with a real OwnTone and TV |
 | C6 | Finding devices, Play On menu, firewall help | cast.py CastManager, ui/widgets.py CastButton | done | `plays_on_dlna`, `plays_on_a_chromecast` find the stand-ins by mDNS and SSDP; `device_that_cannot_reach_us`, `a_rule_for_this_network_only` |
 
+## Trying it beside the installed Lectern
+
+`scripts/preview.py start` copies the library data and opens the Rust version as "Lectern Preview", with its own
+application ID and folders; `scripts/preview.py remove` deletes all of it again. The original data is only read, and this
+build can't change audio files. `tests/rust/try_preview.py` compares every file before and after.
+
 ## Measured
 
 `tests/rust/measure.py`, 28 December 2026: 401 made-up books in 2,383 files from `make_library.py`, AMD Ryzen 7 7735HS,
 own X server with software drawing, no sound card in use. Middle of 7 starts, 60 s for CPU; both versions in turns,
-two rounds each.
+two rounds each. Measured again at the end of round 2, with casting and covers built in.
 
-| | Python | Rust |
-|---|---|---|
-| Start until the window is there | 0.86 and 0.71 s | 0.25 and 0.26 s |
-| Start with its files not in memory | 1.01 and 0.85 s | 0.33 and 0.34 s |
-| First scan | 0.76 s | 0.31 and 0.32 s |
-| Scan without changes | 37 and 36 ms | 14 and 13 ms |
-| CPU while nothing plays | 0.02 % of one core | 0.02 and 0 % |
-| CPU while playing | 0.87 and 0.72 % | 0.62 and 0.63 % |
-| Memory (PSS) while nothing plays | 199 MB | 168 and 167 MB |
+| | Python | Rust | Rust in round 1, without casting and online covers |
+|---|---|---|---|
+| Start until the window is there | 0.72 and 0.72 s | 0.26 and 0.26 s | 0.25 and 0.26 s |
+| Start with its files not in memory | 0.89 and 0.88 s | 0.35 and 0.35 s | 0.33 and 0.34 s |
+| First scan | 0.79 and 0.80 s | 0.33 and 0.31 s | 0.31 and 0.32 s |
+| Scan without changes | 36 and 37 ms | 15 and 14 ms | 14 and 13 ms |
+| CPU while nothing plays | 0.02 % of one core | 0.03 and 0.02 % | 0.02 and 0 % |
+| CPU while playing | 0.80 and 0.83 % | 0.73 and 0.75 % | 0.62 and 0.63 % |
+| Memory (PSS) while nothing plays | 199 MB | 170 MB | 168 and 167 MB |
+| Size of the program | | 8.9 MB | 4.4 MB |
 
 The made-up files are short, so a first scan of real books takes longer in both.
 

@@ -9,7 +9,7 @@ use crate::ui::nowplaying::{MiniPlayer, NowPlaying};
 use crate::ui::widgets::on_screen;
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
-use lectern_core::consts::{APP_ID, APP_NAME, VERSION, home};
+use lectern_core::consts::{APP_NAME, ICON, VERSION, home};
 use lectern_core::models::{Book, Kind};
 use lectern_core::text::casefold;
 use serde_json::json;
@@ -344,7 +344,7 @@ impl MainWindow {
     }
 
     pub fn show_about(self: &Rc<Self>) {
-        let about = adw::AboutDialog::builder().application_name(APP_NAME).application_icon(APP_ID).version(VERSION);
+        let about = adw::AboutDialog::builder().application_name(APP_NAME).application_icon(ICON).version(VERSION);
         let about = about.developer_name("Lectern contributors").license_type(gtk::License::Gpl30);
         let about = about.comments("A calm audiobook player for Linux").website("https://github.com/dork40/lectern");
         about.build().present(Some(&self.window));

@@ -14,7 +14,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
-const PORT: u16 = 3690;
+/// The preview must not talk to the OwnTone of the installed Lectern.
+const PORT: u16 = if crate::consts::PREVIEW { 3691 } else { 3690 };
 pub const RATE: u32 = 44100;
 /// Seconds of sound OwnTone holds before the TV plays them: 96000 samples coming in, 2.25 s going out.
 pub const BUFFERED: f64 = 96000.0 / RATE as f64 + 2.25;

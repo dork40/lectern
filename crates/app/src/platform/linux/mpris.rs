@@ -4,7 +4,7 @@ use crate::app::Lectern;
 use crate::events::Event;
 use gtk::glib::{self, Variant, prelude::*};
 use gtk::{gio, gio::prelude::*};
-use lectern_core::consts::{APP_ID, APP_NAME};
+use lectern_core::consts::{APP_ID, APP_NAME, APP_SLUG};
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
@@ -24,7 +24,7 @@ pub struct MediaKeys {
 fn bus_name() -> String {
     let test = ["LECTERN_NON_UNIQUE", "LECTERN_SCREENSHOT"].iter().any(|v| std::env::var_os(v).is_some());
     let suffix = if test { format!(".test{}", std::process::id()) } else { String::new() };
-    format!("{ROOT}.lectern{suffix}")
+    format!("{ROOT}.{APP_SLUG}{suffix}")
 }
 
 /// Start and end of the current chapter, or of the book if it has none.

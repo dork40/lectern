@@ -54,6 +54,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo clippy -p lectern --features preview -- -D warnings
       - run: cargo test
       - name: Window tests
         run: tests/rust/run_window_tests.sh

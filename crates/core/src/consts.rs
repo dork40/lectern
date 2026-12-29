@@ -1,8 +1,13 @@
 use std::path::PathBuf;
 
-pub const APP_ID: &str = "io.github.dork40.Lectern";
-pub const APP_NAME: &str = "Lectern";
-pub const APP_SLUG: &str = "lectern";
+/// Built with the feature `preview` it is another program with folders of its own, to be tried beside the installed one
+/// (scripts/preview.py). It can't change audio files.
+pub const PREVIEW: bool = cfg!(feature = "preview");
+pub const APP_ID: &str = if PREVIEW { "io.github.dork40.Lectern.Preview" } else { ICON };
+pub const APP_NAME: &str = if PREVIEW { "Lectern Preview" } else { "Lectern" };
+/// Also the name of its folders.
+pub const APP_SLUG: &str = if PREVIEW { "lectern-preview" } else { "lectern" };
+pub const ICON: &str = "io.github.dork40.Lectern";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Higher when the rules for scanning change: every library is then read once more. Shared with the Python version.
 pub const SCAN_VERSION: i64 = 4;

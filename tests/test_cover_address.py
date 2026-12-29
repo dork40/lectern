@@ -32,8 +32,15 @@ def display(monkeypatch, tmp_path):
     monkeypatch.setattr(mpris.Gio, "bus_own_name", lambda *_: 0)
     monkeypatch.setattr(mpris.Gio, "bus_unown_name", lambda *_: None)
     player, told = Player(), []
-    service = mpris.MprisService(None, player)
-    service._on_bus(ours, "")
+    services = []
+
+    def start():
+        """Lectern starts (again), the display keeps running."""
+        if services:
+            services[-1].close()
+        services.append(mpris.MprisService(None, player))
+        services[-1]._on_bus(ours, "")
+    start()
     theirs.signal_subscribe(None, "org.freedesktop.DBus.Properties", "PropertiesChanged", mpris.OBJECT_PATH, None,
                             Gio.DBusSignalFlags.NONE,
                             lambda *a: told.append(a[5].unpack()[1].get("Metadata", {}).get("mpris:artUrl")))
@@ -46,8 +53,8 @@ def display(monkeypatch, tmp_path):
         while not got:
             GLib.MainContext.default().iteration(True)
         return got[0].get("mpris:artUrl")
-    yield SimpleNamespace(player=player, ask=ask, told=told)
-    service.close()
+    yield SimpleNamespace(player=player, ask=ask, told=told, restart=start)
+    services[-1].close()
     for c in (ours, theirs):
         c.set_exit_on_close(False)
         c.close_sync(None)
@@ -81,6 +88,30 @@ def test_the_display_is_given_a_new_address(textures, scanned, display, tmp_path
     assert len(set(seen)) == 3
     assert display.told == seen[1:]
     assert len(os.listdir(tmp_path / "art")) == 1        # the ones from before are not kept
+
+
+def test_the_address_after_a_restart(textures, display, tmp_path, monkeypatch):  # noqa: F811
+    def restart():
+        monkeypatch.setattr(ui, "TEXTURES", ui.TextureCache())
+        display.restart()
+    image, other = tmp_path / "cover.png", tmp_path / "other.png"
+    paint(image, RED, 1000)
+    paint(other, RED, 1000)
+    display.player.book = book(image)
+    first = display.ask()
+    restart()
+    assert display.ask() == first            # never replaced: the plain one
+    paint(image, BLUE, 2000)
+    ui.TEXTURES.invalidate(str(image))
+    replaced = display.ask()
+    restart()
+    assert display.ask() == replaced != first
+    paint(image, RED, 3000)                  # once more, while Lectern was closed
+    restart()
+    assert display.ask() not in (first, replaced)
+    assert content(display.ask()) == image.read_bytes()
+    display.player.book = book(other)
+    assert display.ask() == Gio.File.new_for_path(str(other)).get_uri()
 
 
 def test_no_place_for_the_link(textures, display, tmp_path, monkeypatch):  # noqa: F811

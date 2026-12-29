@@ -116,12 +116,12 @@ class MprisService:
 
     def _art_url(self, path):
         """Displays keep a picture by its address. A cover that was replaced by another one with the
-        same name gets a new address, a link to it."""
+        same name gets a new address, a link to it, and keeps having one after a restart."""
         from .ui.cover import TEXTURES
         key = (path, TEXTURES.version(path))
         if self._art[0] != key:
             shown = path
-            if key[1]:
+            if key[1] or any(ART_LINKS.glob(f"{self._link_name(path)}-*")):
                 try:
                     shown = self._link(path)
                 except OSError as e:
@@ -130,8 +130,11 @@ class MprisService:
         return self._art[1]
 
     @staticmethod
-    def _link(path):
-        name = hashlib.sha1(path.encode(errors="surrogateescape")).hexdigest()
+    def _link_name(path):
+        return hashlib.sha1(path.encode(errors="surrogateescape")).hexdigest()
+
+    def _link(self, path):
+        name = self._link_name(path)
         link = ART_LINKS / f"{name}-{os.stat(path).st_mtime_ns}{os.path.splitext(path)[1]}"
         ART_LINKS.mkdir(parents=True, exist_ok=True)
         for old in ART_LINKS.glob(f"{name}-*"):

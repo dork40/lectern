@@ -125,7 +125,37 @@ pub struct Scanned {
     pub fingerprint: String,
     pub cover_path: Option<String>,
     pub cover_source: Option<String>,
+    pub tagged: Tagged,
 }
+
+/// What the files themselves say, to tell another book from the same one.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Tagged {
+    /// Title and album, or nothing if there is no title.
+    pub titles: Vec<String>,
+    pub author: String,
+}
+
+/// A book as it is in the file, column by column.
+pub type StoredRow = Map<String, Value>;
+
+/// The columns a scan fills; the rest of a row belongs to the listener.
+pub(crate) const SCANNED: [&str; 14] = [
+    "path",
+    "root",
+    "kind",
+    "title",
+    "author",
+    "narrator",
+    "series",
+    "series_index",
+    "year",
+    "duration",
+    "tracks",
+    "chapters",
+    "signature",
+    "fingerprint",
+];
 
 /// Book id -> cover path and source.
 pub type Covers = HashMap<i64, (Option<String>, Option<String>)>;
@@ -396,10 +426,16 @@ impl Database {
 
     /// Insert or update a scanned book. Returns its id. Everything from the listener stays.
     pub fn upsert_book(&self, d: &Scanned) -> Result<i64> {
-        let tracks = dumps(&Value::Array(d.tracks.iter().map(Track::to_json).collect()));
-        let chapters = dumps(&Value::Array(d.chapters.iter().map(Chapter::to_json).collect()));
         let mut conn = self.lock();
         let tx = conn.transaction()?;
+        let id = Self::upsert(&tx, d)?;
+        tx.commit()?;
+        Ok(id)
+    }
+
+    fn upsert(tx: &Connection, d: &Scanned) -> Result<i64> {
+        let tracks = dumps(&Value::Array(d.tracks.iter().map(Track::to_json).collect()));
+        let chapters = dumps(&Value::Array(d.chapters.iter().map(Chapter::to_json).collect()));
         let old: Option<(i64, Option<String>)> = tx
             .prepare_cached("SELECT id, cover_source FROM books WHERE path=?")?
             .query_row([&d.path], |r| Ok((r.get(0)?, text(r, "cover_source")?)))
@@ -445,7 +481,6 @@ impl Database {
             .execute(&[&values[..], &[&d.path, &d.cover_path, &d.cover_source, &added]].concat()[..])?;
             tx.last_insert_rowid()
         };
-        tx.commit()?;
         Ok(id)
     }
 
@@ -491,22 +526,7 @@ impl Database {
         else {
             return Ok(());
         };
-        let mut cols = vec![
-            "path",
-            "root",
-            "kind",
-            "title",
-            "author",
-            "narrator",
-            "series",
-            "series_index",
-            "year",
-            "duration",
-            "tracks",
-            "chapters",
-            "signature",
-            "fingerprint",
-        ];
+        let mut cols = SCANNED.to_vec();
         // the new row may be a copy that was set up already, though not listened to
         if no_rate {
             cols.push("rate");
@@ -527,6 +547,49 @@ impl Database {
         let args = values.into_iter().chain([old_id.into()]);
         tx.execute(&format!("UPDATE books SET {} WHERE id=?", sets.join(", ")), rusqlite::params_from_iter(args))?;
         tx.commit()
+    }
+
+    pub fn row(&self, book_id: i64) -> Result<Option<StoredRow>> {
+        let rows = self.rows("SELECT * FROM books WHERE id=?", [book_id], |r| {
+            let names = r.as_ref().column_names();
+            let mut out = StoredRow::new();
+            for (i, name) in names.into_iter().enumerate() {
+                let value = match r.get_ref(i)? {
+                    ValueRef::Integer(n) => json!(n),
+                    ValueRef::Real(f) => json!(f),
+                    ValueRef::Text(t) => json!(String::from_utf8_lossy(t)),
+                    ValueRef::Null | ValueRef::Blob(_) => Value::Null,
+                };
+                out.insert(name.into(), value);
+            }
+            Ok(out)
+        })?;
+        Ok(rows.into_iter().next())
+    }
+
+    /// Another book was put in the place of one: `old` is its row from before, `new` the new book. The old one keeps
+    /// its id and everything that hangs on it, out of sight, until its files turn up again and adopt() gives it their
+    /// place. Returns the id of the new book.
+    pub fn detach(&self, old: &StoredRow, new: &Scanned) -> Result<i64> {
+        use rusqlite::types::Value as Sql;
+        let value = |col: &str| match old.get(col) {
+            Some(Value::String(s)) => Sql::Text(s.clone()),
+            Some(Value::Number(n)) => n.as_i64().map(Sql::Integer).or(n.as_f64().map(Sql::Real)).unwrap_or(Sql::Null),
+            _ => Sql::Null,
+        };
+        let id = value("id");
+        let place = format!("{}::was {}", old.get("path").and_then(Value::as_str).unwrap_or(""), old["id"]);
+        let mut args = vec![Sql::Text(place), Sql::Text(REMOVED_ROOT.into())];
+        let cols: Vec<&str> = SCANNED[2..].iter().copied().chain(["cover_path", "cover_source"]).collect();
+        args.extend(cols.iter().map(|c| value(c)));
+        args.push(id);
+        let sets: String = cols.iter().map(|c| format!(", {c}=?")).collect();
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        tx.execute(&format!("UPDATE books SET path=?, root=?{sets} WHERE id=?"), rusqlite::params_from_iter(args))?;
+        let new = Self::upsert(&tx, new)?;
+        tx.commit()?;
+        Ok(new)
     }
 
     pub fn set_cover(&self, book_id: i64, path: Option<&str>, source: Option<&str>) -> Result<()> {
@@ -630,6 +693,12 @@ impl Database {
     }
 
     // -------------------------------------------------------------- progress
+    pub fn last_played(&self, book_id: i64) -> Result<f64> {
+        let rows =
+            self.rows("SELECT last_played FROM progress WHERE book_id=?", [book_id], |r| number(r, "last_played"))?;
+        Ok(rows.into_iter().flatten().next().unwrap_or(0.0))
+    }
+
     /// `touch`: the book was really played, so it becomes the last one listened to.
     pub fn save_progress(&self, book_id: i64, position: f64, finished: Option<bool>, touch: bool) -> Result<()> {
         let mut conn = self.lock();

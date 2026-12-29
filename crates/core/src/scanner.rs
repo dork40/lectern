@@ -3,11 +3,12 @@
 //! The rules are the Python version's. Its own tests for them run against this code too, see
 //! tests/rust/rust_scanner.py.
 use crate::consts::{AUDIO_EXTS, Dirs, write_atomic};
-use crate::db::{Covers, Database, REMOVED_ROOT, Scanned, USER_COVER_SOURCES};
+use crate::db::{Covers, Database, REMOVED_ROOT, SCANNED, Scanned, StoredRow, Tagged, USER_COVER_SOURCES};
 use crate::drives::{Drives, folder_id, inside, realpath};
 use crate::metadata::{self, FileInfo, Images};
 use crate::models::{Book, Chapter, Kind, Track, folder_of};
 use crate::pyjson::{dumps, loads};
+use crate::samebook::{another_book, field, half_written, other_audio, other_title};
 use crate::text::{casefold, digit, dirname, join, natural_key, splitext, stem, strip};
 use regex::Regex;
 use serde_json::{Map, Value, json};
@@ -36,6 +37,8 @@ pub const OPENED_ROOT: &str = "";
 const OPENED_FROM: &str = "opened_from";
 /// Setting: book id -> fingerprint from before some of its files went.
 const SHRUNK: &str = "shrunk";
+/// Setting: book id -> [last played, its row] from before its files were half replaced.
+const HALF_WRITTEN: &str = "half_written";
 
 const THREADS: usize = 4;
 
@@ -302,6 +305,9 @@ pub struct Stats {
 /// id -> path of books that are no longer where they were.
 type Gone = HashMap<i64, String>;
 
+/// Files by path and fingerprints by id, from before a folder was read.
+type Before = (HashMap<String, Vec<String>>, HashMap<i64, String>);
+
 struct Run<'a> {
     db: &'a Database,
     full: bool,
@@ -310,6 +316,8 @@ struct Run<'a> {
     seen: HashSet<String>,
     folder_ids: Map<String, Value>,
     mounts: BTreeSet<String>,
+    /// Other audio in the place of a known book: its row from before, and what is there now.
+    changed: HashMap<i64, (StoredRow, Scanned)>,
 }
 
 impl Scanner {
@@ -459,10 +467,12 @@ impl Scanner {
         let some = |s: Option<String>| s.filter(|s| !s.is_empty());
 
         let title = tag(if single { &["title", "album"] } else { &["album"] });
+        let author = tag(if single { &["artist", "albumartist"] } else { &["albumartist", "artist"] });
+        let titles = title.iter().cloned().chain(tag(&["album"]).filter(|_| title.is_some())).collect();
+        let tagged = Tagged { titles, author: author.clone().unwrap_or_default() };
         let title = title.or_else(|| some(guess.title)).unwrap_or_else(|| stem(&c.path).into());
         let (title, suffix) = metadata::split_series_suffix(&title);
         let (suffix_series, suffix_index) = suffix.unzip();
-        let author = tag(if single { &["artist", "albumartist"] } else { &["albumartist", "artist"] });
         let author = author.or_else(|| some(guess.author)).unwrap_or_default();
         let narrator = tag(&["narrator"]).or_else(|| some(guess.narrator));
         let composer = || tag(&["composer"]).filter(|n| casefold(n) != casefold(&author));
@@ -520,6 +530,7 @@ impl Scanner {
             fingerprint: fingerprint(&c.files),
             cover_path,
             cover_source,
+            tagged,
         }
     }
 
@@ -552,6 +563,7 @@ impl Scanner {
             seen: HashSet::new(),
             folder_ids: Map::new(),
             mounts: BTreeSet::new(),
+            changed: HashMap::new(),
         };
         if let Err(e) = self.run(&mut run) {
             log::error!("library scan failed: {e}");
@@ -588,8 +600,20 @@ impl Scanner {
         }
         self.sys.tell("settle", "");
         let renamed = renamed(run, &roots)?;
+        part_swapped(run, &gone, &renamed)?;
+        self.sys.tell("parted", "");
         settle_gone(run, gone, renamed)?;
         forget_drives(db)?;
+        let noted = object(db.setting(HALF_WRITTEN));
+        if !noted.is_empty() {
+            // the id of a deleted book may be given to another one
+            let left: HashSet<String> = db.fingerprints()?.iter().map(|b| b.0.to_string()).collect();
+            db.update_setting(
+                HALF_WRITTEN,
+                Map::new(),
+                &noted.keys().filter(|i| !left.contains(*i)).cloned().collect(),
+            )?;
+        }
         self.albums.save(&self.dirs.albums(), &run.seen);
         Ok(())
     }
@@ -719,7 +743,7 @@ impl Scanner {
             }
             todo.push((n + 1, c, old.map(|o| o.0)));
         }
-        let mut files: Option<HashMap<String, Vec<String>>> = None;
+        let mut files: Option<Before> = None;
         // reading tags is mostly waiting for the disk, so a few threads read ahead
         for batch in todo.chunks(THREADS * 4) {
             let built = parallel(batch, |(_, c, _)| self.build_book(c));
@@ -728,10 +752,14 @@ impl Scanner {
                     if files.is_none() {
                         let mut all = db.files(REMOVED_ROOT)?;
                         all.extend(db.files(root)?);
-                        files = Some(all);
+                        files = Some((all, db.fingerprints()?.into_iter().map(|(i, _, fp)| (i, fp)).collect()));
                     }
-                    let before = files.as_ref().and_then(|f| f.get(&c.path)).map_or(&[][..], Vec::as_slice);
+                    let before = files.as_ref().and_then(|f| f.0.get(&c.path)).map_or(&[][..], Vec::as_slice);
                     note_shrunk(db, id, before, &c.files)?;
+                    let same = files.as_ref().and_then(|f| f.1.get(&id)).is_some_and(|fp| *fp == data.fingerprint);
+                    if !same && let Some(row) = note_half_written(db, id, &data)? {
+                        run.changed.insert(id, (row, data.clone()));
+                    }
                 }
                 match db.upsert_book(&data) {
                     Ok(_) if old.is_some() => run.stats.updated += 1,
@@ -809,7 +837,8 @@ impl Scanner {
             book = books.iter().find(|b| holds(b)).or(book);
         }
         if let Some(b) = book {
-            return self.instead_of_a_gone_one(db, b.id, &roots).map(Some);
+            let id = self.changed_since(db, b, &c)?;
+            return self.instead_of_a_gone_one(db, id, &roots).map(Some);
         }
         let mut data = self.build_book(&c);
         let outside = !roots.iter().any(|r| c.path != *r && inside(&c.path, r));
@@ -822,6 +851,30 @@ impl Scanner {
             db.update_setting(OPENED_FROM, note, &HashSet::new())?;
         }
         self.instead_of_a_gone_one(db, id, &roots).map(Some)
+    }
+
+    /// The id of what is in the place of a known book now: a new one if a different book was saved over it and no scan
+    /// has seen that yet. Books outside the library folders are read again here, no scan does it.
+    fn changed_since(&self, db: &Database, book: &Book, c: &Candidate) -> Result<i64> {
+        let Some(row) = db.row(book.id)? else { return Ok(book.id) };
+        let elsewhere = |t: &Track| !c.files.contains(&t.path) && self.exists(&t.path) != Some(false);
+        if book.path != c.path || field(&row, "signature") == c.signature() || book.tracks.iter().any(elsewhere) {
+            return Ok(book.id);
+        }
+        let mut data = self.build_book(c);
+        data.root = field(&row, "root").into();
+        let opened = row.get("root").and_then(Value::as_str) == Some(OPENED_ROOT);
+        let old = as_it_was(db, book.id, row)?;
+        if another_book(&old, &data) {
+            log::info!("another book was saved over book {}", book.id);
+            let new = db.detach(&old, &data)?;
+            db.update_setting(HALF_WRITTEN, Map::new(), &HashSet::from([book.id.to_string()]))?;
+            return Ok(new);
+        }
+        if opened && !half_written(&old, &data) {
+            db.upsert_book(&data)?;
+        }
+        Ok(book.id)
     }
 
     /// A book opened for the first time may be a known one that was moved or renamed since the last scan, or on a
@@ -904,6 +957,121 @@ fn note_shrunk(db: &Database, id: i64, before: &[String], now: &[String]) -> Res
         }
     } else if noted && !now.is_subset(&before) {
         db.update_setting(SHRUNK, Map::new(), &HashSet::from([key]))?;
+    }
+    Ok(())
+}
+
+/// The row of a book, with what was in its place before the files were half replaced, if they were and nobody has
+/// listened to it since.
+fn as_it_was(db: &Database, id: i64, mut row: StoredRow) -> Result<StoredRow> {
+    if let Some(Value::Array(noted)) = object(db.setting(HALF_WRITTEN)).remove(&id.to_string())
+        && let [heard, Value::Object(before)] = &noted[..]
+        && before.get("path") == row.get("path")
+        && heard.as_f64() == Some(db.last_played(id)?)
+    {
+        row.extend(before.iter().filter(|(k, _)| *k != "root").map(|(k, v)| (k.clone(), v.clone())));
+    }
+    Ok(row)
+}
+
+/// A scan may see files that are still being copied over the old ones. Keeps in mind which book was there before.
+/// Returns the row of that one.
+fn note_half_written(db: &Database, id: i64, data: &Scanned) -> Result<Option<StoredRow>> {
+    let Some(row) = db.row(id)? else { return Ok(None) };
+    let old = as_it_was(db, id, row)?;
+    let key = id.to_string();
+    if half_written(&old, data) {
+        let cols = SCANNED.iter().chain(&["cover_path", "cover_source"]);
+        let noted: StoredRow = cols.map(|c| (c.to_string(), old.get(*c).cloned().unwrap_or(Value::Null))).collect();
+        let note = Map::from_iter([(key, json!([db.last_played(id)?, noted]))]);
+        db.update_setting(HALF_WRITTEN, note, &HashSet::new())?;
+    } else {
+        db.update_setting(HALF_WRITTEN, Map::new(), &HashSet::from([key]))?;
+    }
+    Ok(Some(old))
+}
+
+/// Other audio in the place of a known book is mostly the same book: converted, tagged or cut anew. It keeps everything
+/// then, and also when there is no telling. It is another book if
+///
+/// * the old audio turned up in a new place in this scan, and what is here now was another book in the library before,
+///   or has another title and length
+/// * or it has another title and length, and was a book that somebody listened to before
+/// * or everything speaks for another book, see another_book(); the old audio may be nowhere then
+///
+/// The old book is taken out of the place then; settle_gone() gives it the one its audio is in.
+fn part_swapped(run: &mut Run, gone: &Gone, renamed: &HashSet<i64>) -> Result<()> {
+    let db = run.db;
+    let mut all = std::mem::take(&mut run.changed);
+    if all.is_empty() {
+        return Ok(());
+    }
+    let books = db.fingerprints()?; // last listened to first
+    let changed: Vec<(i64, StoredRow, Scanned)> =
+        books.iter().filter_map(|b| all.remove(&b.0).map(|(old, new)| (b.0, old, new))).collect();
+    let now: HashMap<i64, &str> = books.iter().map(|b| (b.0, b.2.as_str())).collect();
+    let untouched: HashSet<i64> = db.untouched()?.into_values().flat_map(BTreeMap::into_keys).collect();
+    let is_changed = |i: &i64| changed.iter().any(|c| c.0 == *i);
+    let mut away: HashSet<i64> = gone.keys().chain(renamed).copied().collect();
+    away.extend(db.known_books(REMOVED_ROOT)?.values().map(|b| b.0));
+    away.retain(|i| now.contains_key(i) && !is_changed(i));
+    let added = run.stats.added.iter().copied();
+    let added: Vec<i64> = added
+        .filter(|i| untouched.contains(i) && !is_changed(i) && !away.contains(i) && now.contains_key(i))
+        .collect();
+    let mut was: HashMap<i64, &str> = away.iter().map(|i| (*i, now[i])).collect();
+    was.extend(changed.iter().map(|(i, old, _)| (*i, field(old, "fingerprint"))));
+
+    struct Verdict {
+        other: bool,
+        /// The books this audio belonged to before.
+        from: Vec<i64>,
+    }
+    let mut verdicts = HashMap::new();
+    let mut swapped = Vec::new();
+    for (i, old, new) in &changed {
+        let title = other_title(old, new);
+        let other = title == Some(true) && other_audio(old, new);
+        let from: Vec<i64> = was.iter().filter(|(k, fp)| *k != i && **fp == new.fingerprint).map(|w| *w.0).collect();
+        if other || (!from.is_empty() && title != Some(false)) {
+            swapped.push(*i);
+        }
+        verdicts.insert(*i, Verdict { other, from });
+    }
+    loop {
+        // one leaving may take the place from another
+        let mut free: HashMap<&str, i64> = HashMap::new();
+        for i in added.iter().chain(&swapped) {
+            *free.entry(now[i]).or_default() += 1;
+        }
+        for i in &away {
+            *free.entry(was[i]).or_default() -= 1;
+        }
+        let mut stay = HashSet::new();
+        for i in &swapped {
+            let places = free.entry(was[i]).or_default();
+            let v = &verdicts[i];
+            let known = |k: &i64| !untouched.contains(k) && (away.contains(k) || swapped.contains(k));
+            if *places > 0 {
+                *places -= 1;
+            } else if !(v.other && v.from.iter().any(known)) {
+                stay.insert(*i);
+            }
+        }
+        if stay.is_empty() {
+            break;
+        }
+        swapped.retain(|i| !stay.contains(i));
+    }
+    let clear = changed.iter().filter(|(i, old, new)| !swapped.contains(i) && another_book(old, new));
+    let clear: Vec<i64> = clear.map(|c| c.0).collect();
+    // all of them first, so that every place is free when settle_gone() looks for them
+    for i in swapped.iter().chain(&clear) {
+        let Some((_, old, new)) = changed.iter().find(|c| c.0 == *i) else { continue };
+        let id = db.detach(old, new)?;
+        log::info!("another book is in the place of book {i}");
+        run.stats.added.retain(|a| a != i);
+        run.stats.added.push(id);
     }
     Ok(())
 }

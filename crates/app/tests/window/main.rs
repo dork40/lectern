@@ -4,6 +4,7 @@ use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use lectern::app::{Lectern, application};
 use lectern::events::Event;
+use lectern::ui::cover::CoverImage;
 use lectern::ui::window::MainWindow;
 use lectern_core::consts::Dirs;
 use lectern_core::db::Database;
@@ -44,6 +45,8 @@ tests!(
     closed_window_goes_on_playing,
     new_book_appears_by_itself,
     moved_book_is_followed,
+    another_book_over_the_loaded_one,
+    replaced_cover_shows_everywhere,
     file_from_outside,
     missing_file_can_be_played_later,
     unreadable_library_is_reported_and_left_alone,
@@ -695,6 +698,79 @@ fn moved_book_is_followed() {
         until("the new place", || app.player.book().is_some_and(|b| b.path.ends_with("Moved.flac"))).await;
         let now = app.book(b.id).unwrap();
         assert!(now.path.ends_with("Moved.flac") && near(now.position, 12.5, 0.6));
+    });
+}
+
+/// The place of the old one must not go to the new one.
+fn another_book_over_the_loaded_one() {
+    scanned();
+    with_app(&[], |app, _| async move {
+        let old = find(&app.db, "Small Hours");
+        app.play_book(&old, Some(12.0), true);
+        until("the sound", || app.player.position() > 12.3).await;
+        app.add_bookmark();
+        app.player.pause();
+        let new = books().join("new.flac.part");
+        let mut c = std::process::Command::new("ffmpeg");
+        c.args(["-loglevel", "error", "-f", "lavfi", "-i", "sine=duration=50", "-metadata", "title=Paper Boats"]);
+        let made = c.args(["-metadata", "artist=Ada Finch", "-f", "flac"]).arg(&new).status().unwrap();
+        assert!(made.success());
+        std::fs::rename(&new, &old.path).unwrap();
+        until("the new book", || app.books().iter().any(|b| b.title == "Paper Boats")).await;
+        until("the scan", || !app.scanning()).await;
+        let now = find(&app.db, "Paper Boats");
+        assert!(now.id != old.id && now.path == old.path && now.position == 0.0);
+        assert!(app.db.bookmarks(now.id).unwrap().is_empty() && app.book(old.id).is_none());
+        assert!(app.player.book().is_none());
+        assert_eq!(app.db.bookmarks(old.id).unwrap().len(), 1, "kept out of sight");
+        app.play_book(&now, None, true);
+        until("the sound", || app.player.position() > 0.2).await;
+    });
+}
+
+fn paint(path: &std::path::Path, color: u32) {
+    let image = gdk::gdk_pixbuf::Pixbuf::new(gdk::gdk_pixbuf::Colorspace::Rgb, false, 8, 400, 400).unwrap();
+    image.fill(color);
+    image.savev(path, "jpeg", &[]).unwrap();
+}
+
+/// All covers of this book that are on display show mostly blue.
+fn blue(root: &impl IsA<gtk::Widget>) -> bool {
+    let all = descendants(root.upcast_ref()).into_iter().filter_map(|w| w.downcast::<CoverImage>().ok());
+    let pictures: Vec<_> = all.filter_map(|c| c.picture()).collect();
+    let one = |t: &gdk::Texture| {
+        let mut data = vec![0; t.width() as usize * t.height() as usize * 4];
+        t.download(&mut data, t.width() as usize * 4); // blue, green, red
+        data[0] > 200 && data[2] < 60
+    };
+    pictures.iter().any(one)
+}
+
+fn replaced_cover_shows_everywhere() {
+    let db = scanned();
+    let b = find(&db, "Lantern Keeper");
+    with_app(&[], move |app, w| async move {
+        app.play_book(&b, None, false);
+        w.show_book(&b);
+        w.open_now_playing();
+        until("the picture", || w.now_playing.cover.has_picture()).await;
+        let page = w.book_page.borrow().clone().unwrap();
+        assert!(!blue(&w.library.content) && !blue(&page.page) && !blue(&w.now_playing.root));
+        let told = Rc::new(Cell::new(0));
+        let t = told.clone();
+        app.events.connect(move |e| t.set(t.get() + u32::from(matches!(e, Event::Book))));
+        app.scan(false);
+        until("the scan", || !app.scanning()).await;
+        pause(300).await;
+        assert_eq!(told.get(), 0, "the same picture is not told again");
+        let image = b.cover_path.clone().unwrap();
+        paint(image.as_ref(), 0x1010_f0ff);
+        app.scan(false);
+        until("the new picture in Now Playing", || blue(&w.now_playing.root)).await;
+        until("the new picture on the book's page", || blue(&page.page)).await;
+        until("the new picture in the library", || blue(&w.library.content)).await;
+        assert!(told.get() > 0, "the desktop's player display and devices are told");
+        until("its colour", || lectern::ui::cover::color_of(&image).is_some_and(|c| c.2 > c.0)).await;
     });
 }
 
@@ -1364,6 +1440,23 @@ fn plays_over_airplay() {
         );
         until("the cover", || told("PICT").is_some_and(|p| p["value"] == "ffd8ffe0")).await;
         until("the cover for later", || folder.join("owntone/music/lectern.jpg").exists()).await;
+        // another picture in the same file, and then another file
+        let first = told("PICT").unwrap();
+        let beside = || std::fs::read(folder.join("owntone/music/lectern.jpg")).unwrap_or_default();
+        let before = beside();
+        paint(b.cover_path.as_ref().unwrap().as_ref(), 0x1010_f0ff);
+        app.scan(false);
+        until("the replaced cover", || told("PICT").is_some_and(|p| p["sum"] != first["sum"])).await;
+        until("the replaced cover for later", || beside() != before).await;
+        let (second, before) = (told("PICT").unwrap(), beside());
+        let other = books().join("other.jpg");
+        paint(&other, 0xf010_10ff);
+        app.choose_cover(&b, &other);
+        until("the chosen cover", || told("PICT").is_some_and(|p| p["sum"] != second["sum"])).await;
+        until("the chosen cover for later", || beside() != before).await;
+        let time = |p: &Value| p["time"].as_f64().unwrap();
+        let third = told("PICT").unwrap();
+        assert!(time(&second) - time(&first) > 3.5 && time(&third) - time(&second) > 3.5, "too soon for OwnTone");
         // what is heard lags behind what is made
         let at = app.player.position();
         until("the place there", || app.player.position() > at + 3.0).await;

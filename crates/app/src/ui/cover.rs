@@ -9,6 +9,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
+use std::time::SystemTime;
 
 /// The largest scale of all monitors, rounded up, so covers stay crisp.
 fn display_scale() -> i32 {
@@ -49,6 +50,10 @@ struct Textures {
     ready: RefCell<HashMap<(String, i32), Option<gdk::Texture>>>,
     colors: RefCell<HashMap<String, Rgb>>,
     waiting: RefCell<HashMap<(String, i32), Waiting>>,
+    /// When the picture that is shown was written.
+    written: RefCell<HashMap<String, Option<SystemTime>>>,
+    /// How often another picture took its place.
+    replaced: RefCell<HashMap<String, u64>>,
 }
 
 thread_local! {
@@ -64,7 +69,29 @@ pub fn forget(path: &str) {
     TEXTURES.with(|t| {
         t.ready.borrow_mut().retain(|(p, _), _| p != path);
         t.colors.borrow_mut().remove(path);
+        t.written.borrow_mut().remove(path);
+        *t.replaced.borrow_mut().entry(path.into()).or_default() += 1;
     });
+}
+
+/// Another number after the picture was replaced, for whatever is kept.
+pub fn version(path: &str) -> u64 {
+    TEXTURES.with(|t| t.replaced.borrow().get(path).copied().unwrap_or(0))
+}
+
+/// None if it isn't there.
+fn written(path: &str) -> Option<SystemTime> {
+    std::fs::metadata(path).ok()?.modified().ok()
+}
+
+/// Loaded covers whose file holds another picture now. One that is gone stays: its drive may only be unplugged.
+pub async fn replaced() -> Vec<String> {
+    let known = TEXTURES.with(|t| t.written.borrow().clone());
+    let look = move || {
+        let other = |(path, before): &(String, _)| written(path).is_some_and(|now| Some(now) != *before);
+        known.into_iter().filter(other).map(|k| k.0).collect()
+    };
+    gio::spawn_blocking(look).await.unwrap_or_default()
 }
 
 fn ready(path: &str, size: i32) -> Option<gdk::Texture> {
@@ -87,6 +114,8 @@ pub fn load(path: &str, size: i32, done: impl FnOnce(Option<gdk::Texture>) + 'st
     t.waiting.borrow_mut().insert(key.clone(), vec![Box::new(done)]);
     let (thumbs, file) = (Dirs::from_env().thumbs(), key.0.clone());
     glib::spawn_future_local(async move {
+        let look = file.clone();
+        let time = gio::spawn_blocking(move || written(&look)).await.ok().flatten();
         let work = move || match thumbnail(&thumbs, &file, size) {
             Ok(p) => {
                 let format = if p.has_alpha() { gdk::MemoryFormat::R8g8b8a8 } else { gdk::MemoryFormat::R8g8b8 };
@@ -104,6 +133,7 @@ pub fn load(path: &str, size: i32, done: impl FnOnce(Option<gdk::Texture>) + 'st
             t.colors.borrow_mut().entry(key.0.clone()).or_insert(c);
         }
         t.ready.borrow_mut().insert(key.clone(), texture.clone());
+        t.written.borrow_mut().entry(key.0.clone()).or_insert(time); // the oldest of several sizes
         let waiting = t.waiting.borrow_mut().remove(&key).unwrap_or_default();
         for done in waiting {
             done(texture.clone());
@@ -302,6 +332,10 @@ impl CoverImage {
     pub fn set_size(&self, size: i32) {
         self.imp().size.set(size);
         self.queue_resize();
+    }
+
+    pub fn picture(&self) -> Option<gdk::Texture> {
+        self.imp().texture.borrow().clone()
     }
 
     pub fn has_picture(&self) -> bool {

@@ -11,6 +11,7 @@ pub mod jumps;
 pub mod metadata;
 pub mod models;
 pub mod pyjson;
+pub mod samebook;
 pub mod scanner;
 pub mod shelf;
 pub mod sleeptimer;

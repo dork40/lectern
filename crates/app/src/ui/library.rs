@@ -1,7 +1,7 @@
 //! The library: covers in a grid or a list, Continue Listening, search, filter, sorting and grouping.
 use crate::app::Lectern;
 use crate::events::Event;
-use crate::ui::cover::CoverImage;
+use crate::ui::cover::{CoverImage, version};
 use crate::ui::widgets::{TimerIndicator, boxed_list, label, on_screen, play_icon, set_icon, thin_bar};
 use crate::ui::window::book_action;
 use adw::prelude::*;
@@ -174,7 +174,7 @@ fn book_menu(tile: &gtk::FlowBoxChild, id: i64, finished: Rc<Cell<bool>>) {
 }
 
 /// What a tile or row shows of a book; it is made again when any of this changes.
-type Key = (i32, i64, [String; 6]);
+type Key = (i32, i64, u64, [String; 6]);
 
 type OpenBook = Rc<dyn Fn(&Book)>;
 
@@ -496,7 +496,8 @@ impl Library {
     fn key(b: &Book, size: i32) -> Key {
         let texts = [&b.title, &b.author, &b.narrator, &b.series, &b.series_index].map(Clone::clone);
         let [t, a, n, s, i] = texts;
-        (size, b.id, [t, a, n, s, i, b.cover_path.clone().unwrap_or_default()])
+        let cover = b.cover_path.clone().unwrap_or_default();
+        (size, b.id, version(&cover), [t, a, n, s, i, cover])
     }
 
     /// The same tile or row as before if the book looks the same: searching makes nothing new.

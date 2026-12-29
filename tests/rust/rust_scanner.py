@@ -18,6 +18,7 @@ TOOL = os.environ["LECTERN_TOOL"]
 real_walk, real_listdir, real_scandir, real_read = os.walk, os.listdir, os.scandir, metadata.read_file
 real_folder_id, real_mountinfo = scanner.folder_id, scanner.MOUNTINFO
 AUDIO = scanner.AUDIO_EXTS
+real_settle = scanner.Scanner._settle_gone
 
 # These look inside the Python scanner (which functions it calls how often), not at what it does.
 INSIDE = {"test_folder_is_not_listed_again_for_every_book", "test_a_folder_is_not_listed_again_for_every_book",
@@ -111,7 +112,12 @@ def run(self, full):
     while (event := tool.next())[0] != "done":
         if event[0] == "discover":
             scanner.discover(event[1], [])
-        elif "_renamed" in vars(self):      # a test does something at this point of the scan
+        elif event[0] == "parted" and scanner.Scanner._settle_gone is not real_settle:
+            tool.p.kill()       # the test lets the scan stop here
+            tool.p.communicate()
+            scanner.GLib.idle_add(lambda *_: 0, {"added": [], "updated": 0, "removed": 0, "errors": 0})
+            return
+        elif event[0] == "settle" and "_renamed" in vars(self):      # a test does something at this point of the scan
             self._folder_ids = {}
             self._renamed([])
         tool.go_on()

@@ -25,10 +25,11 @@ pub fn image_mime(data: &[u8]) -> Option<&'static str> {
 }
 
 /// Keep a chosen cover, in place of the one chosen before. Its name has the time in it, so that a new picture is
-/// never taken for the old one.
-pub fn keep(dirs: &Dirs, book_path: &str, data: &[u8], time: u64) -> std::io::Result<PathBuf> {
+/// never taken for the old one. Not by the path alone: another book may be in the old place of one that was moved
+/// and still has its cover.
+pub fn keep(dirs: &Dirs, book: i64, book_path: &str, data: &[u8], time: u64) -> std::io::Result<PathBuf> {
     let ending = image_ending(data).unwrap_or(".jpg");
-    let prefix = hex(&Sha1::digest(book_path)) + "-";
+    let prefix = hex(&Sha1::digest(format!("{book} {book_path}"))) + "-";
     let folder = dirs.covers();
     let new = folder.join(format!("{prefix}{time}{ending}"));
     write_atomic(&new, data)?;
@@ -50,9 +51,11 @@ mod tests {
         let at = |d: &str| dir.path().join(d);
         let dirs = Dirs { data: at("d"), cache: at("c"), state: at("s") };
         dirs.create().unwrap();
-        let other = keep(&dirs, "/b/other", b"\xff\xd8\xff1", 5).unwrap();
-        let old = keep(&dirs, "/b/one", b"\xff\xd8\xff1", 5).unwrap();
-        let new = keep(&dirs, "/b/one", b"\x89PNG\r\n\x1a\n", 6).unwrap();
+        let other = keep(&dirs, 1, "/b/other", b"\xff\xd8\xff1", 5).unwrap();
+        let old = keep(&dirs, 2, "/b/one", b"\xff\xd8\xff1", 5).unwrap();
+        let new = keep(&dirs, 2, "/b/one", b"\x89PNG\r\n\x1a\n", 6).unwrap();
+        let next = keep(&dirs, 3, "/b/one", b"\xff\xd8\xff2", 7).unwrap();
+        assert!(next.exists() && new.exists(), "another book that is in the old place now");
         assert!(!old.exists() && other.exists() && new.exists());
         assert!(new.to_string_lossy().ends_with("-6.png"));
         assert_eq!(image_ending(b"RIFF1234WEBPVP8 "), Some(".webp"));

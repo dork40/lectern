@@ -2,10 +2,16 @@
 //! place and length are those of the current one.
 use crate::app::Lectern;
 use crate::events::Event;
+use crate::ui::cover::version;
 use gtk::glib::{self, Variant, prelude::*};
 use gtk::{gio, gio::prelude::*};
 use lectern_core::consts::{APP_ID, APP_NAME, APP_SLUG};
+use lectern_core::scanner::hex;
+use lectern_core::text::splitext;
+use sha1::{Digest, Sha1};
 use std::cell::RefCell;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 
 const ROOT: &str = "org.mpris.MediaPlayer2";
@@ -43,6 +49,46 @@ fn path_variant(path: &str) -> Variant {
     glib::variant::ObjectPath::try_from(path).map_or_else(|_| "/".to_variant(), |p| p.to_variant())
 }
 
+/// Displays keep a picture by its address. A cover that was replaced by another one with the same name gets a new
+/// address, a link to it, and keeps having one after a restart.
+fn art_url(links: &Path, cover: &str) -> String {
+    thread_local! {
+        static LAST: RefCell<Option<((String, u64), String)>> = const { RefCell::new(None) };
+    }
+    let key = (cover.to_string(), version(cover));
+    if let Some(url) = LAST.with_borrow(|l| l.as_ref().filter(|l| l.0 == key).map(|l| l.1.clone())) {
+        return url;
+    }
+    let name = hex(&Sha1::digest(cover)) + "-";
+    let old: Vec<PathBuf> = std::fs::read_dir(links).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    let old: Vec<PathBuf> =
+        old.into_iter().filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(&name))).collect();
+    let mut shown = PathBuf::from(cover);
+    if key.1 > 0 || !old.is_empty() {
+        match link(links, &name, cover, &old) {
+            Ok(l) => shown = l,
+            Err(e) => log::info!("cannot link the replaced cover: {e}"),
+        }
+    }
+    let url = gio::File::for_path(shown).uri().to_string();
+    LAST.set(Some((key, url.clone())));
+    url
+}
+
+fn link(links: &Path, name: &str, cover: &str, old: &[PathBuf]) -> std::io::Result<PathBuf> {
+    let m = std::fs::metadata(cover)?;
+    let time = i128::from(m.mtime()) * 1_000_000_000 + i128::from(m.mtime_nsec());
+    let new = links.join(format!("{name}{time}{}", splitext(cover).1));
+    std::fs::create_dir_all(links)?;
+    for l in old.iter().filter(|l| **l != new) {
+        let _ = std::fs::remove_file(l);
+    }
+    if !new.is_symlink() {
+        std::os::unix::fs::symlink(cover, &new)?;
+    }
+    Ok(new)
+}
+
 fn metadata(app: &Lectern) -> Variant {
     let d = glib::VariantDict::new(None);
     d.insert_value("mpris:trackid", &path_variant(&track_id(app)));
@@ -57,7 +103,7 @@ fn metadata(app: &Lectern) -> Variant {
         d.insert("xesam:artist", artists);
         d.insert("xesam:genre", vec!["Audiobook"]);
         if let Some(c) = &b.cover_path {
-            d.insert("mpris:artUrl", gio::File::for_path(c).uri().as_str());
+            d.insert("mpris:artUrl", art_url(&app.dirs.cache.join("art"), c));
         }
         if several {
             d.insert("xesam:trackNumber", app.player.chapter_index().map_or(0, |i| i as i32 + 1));
@@ -215,4 +261,56 @@ fn changed(conn: &gio::DBusConnection, app: &Lectern, names: &[&str]) {
     }
     let args = Variant::tuple_from_iter([PLAYER.to_variant(), values.end(), Vec::<String>::new().to_variant()]);
     let _ = conn.emit_signal(None, PATH, "org.freedesktop.DBus.Properties", "PropertiesChanged", Some(&args));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, SystemTime};
+
+    /// A new run of Lectern: what was replaced is remembered per thread.
+    fn restarted(links: &Path, cover: &str) -> String {
+        let (links, cover) = (links.to_path_buf(), cover.to_string());
+        std::thread::spawn(move || art_url(&links, &cover)).join().unwrap()
+    }
+
+    fn write(path: &Path, text: &str, seconds: u64) {
+        std::fs::write(path, text).unwrap();
+        let time = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
+        std::fs::File::options().write(true).open(path).unwrap().set_modified(time).unwrap();
+    }
+
+    fn content(url: &str) -> String {
+        std::fs::read_to_string(gio::File::for_uri(url).path().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_replaced_cover_gets_an_address_of_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let (links, file) = (dir.path().join("art"), dir.path().join("my cover #1.png"));
+        let cover = file.to_str().unwrap();
+        let plain = gio::File::for_path(&file).uri().to_string();
+        write(&file, "red", 1000);
+        assert_eq!((art_url(&links, cover), restarted(&links, cover)), (plain.clone(), plain.clone()));
+        let mut seen = vec![plain.clone()];
+        for (text, time) in [("blue", 2000), ("green", 3000)] {
+            write(&file, text, time);
+            crate::ui::cover::forget(cover);
+            let url = art_url(&links, cover);
+            assert_eq!((content(&url).as_str(), art_url(&links, cover)), (text, url.clone()));
+            assert_eq!(restarted(&links, cover), url);
+            assert!(!seen.contains(&url));
+            seen.push(url);
+            assert_eq!(std::fs::read_dir(&links).unwrap().count(), 1, "the ones from before are not kept");
+        }
+        write(&file, "red again", 4000); // while Lectern was closed
+        let url = restarted(&links, cover);
+        assert!(!seen.contains(&url) && content(&url) == "red again");
+        let other = dir.path().join("other.png");
+        write(&other, "x", 1000);
+        assert_eq!(art_url(&links, other.to_str().unwrap()), gio::File::for_path(&other).uri());
+        // no place for the link: the plain address
+        crate::ui::cover::forget(cover);
+        assert_eq!(art_url(&other.join("art"), cover), plain);
+    }
 }

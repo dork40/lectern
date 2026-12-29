@@ -186,7 +186,7 @@ impl BookPage {
         }
     }
 
-    /// After a scan the chapters may be others.
+    /// After a scan the chapters or the cover may be others.
     fn reload(&self, always: bool) {
         let id = self.book.borrow().id;
         let Some(fresh) = self.app.book(id) else { return };
@@ -194,6 +194,10 @@ impl BookPage {
         if changed {
             self.book.replace(Rc::new(fresh));
             self.fill();
+        } else {
+            self.cover.set_book(&fresh);
+            let book = Book { cover_path: fresh.cover_path, ..Book::clone(&self.book.borrow()) };
+            self.book.replace(Rc::new(book));
         }
     }
 

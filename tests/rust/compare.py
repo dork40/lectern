@@ -5,11 +5,13 @@ can be used with a copy of a real library.
     tests/rust/compare.py library FOLDER...    the books found in the folders, with all their data
     tests/rust/compare.py database FILE        a COPY of a library.db: read and stored again by the Rust version
     tests/rust/compare.py settings             everything the Python version can store, through both versions
+    tests/rust/compare.py same-book            is it another book in an old one's place? 20,000 made-up cases
     --show  names the differences (only for made-up data)
 """
 import argparse
 import json
 import os
+import random
 import shutil
 import sqlite3
 import subprocess
@@ -41,6 +43,7 @@ def as_json(data):
     d = dict(data)
     d["tracks"] = [t.__dict__ for t in d["tracks"]]
     d["chapters"] = [c.__dict__ for c in d["chapters"]]
+    d["tagged"] = {"titles": [t for t in d["tagged"]["titles"] if t], "author": d["tagged"]["author"] or ""}
     return d
 
 
@@ -170,15 +173,64 @@ def settings(show):
     return bad + bool(left) + bool(again)
 
 
+def same_book(count, show):
+    """Is what lies in a book's place still that book? Many made-up pairs, answered by both versions."""
+    rnd = random.Random(7)
+    names = ["The Winter Road", "Winterroad", "Wintr Road", "Winter Road (Unabridged)", "Summer Fields", "Fields of Summer",
+             "Der Winterweg", "Die Straße", "Die Strasse", "DIE STRASSE", "Hörbuch 3", "Kapitel 12", "Track 01", "", "It", "It 2",
+             "Zimnyaya", "Зимняя дорога", "Летние поля", "Ἀθῆναι", "冬の道", "हिन्दी कथा", "e\u0301te\u0301", "été", "Saga 1", "Saga 2: Tide",
+             "Jane Doe - Saga 1 - Tides", "Tides (Saga #3)", "Unknown Album", "10 Little Boats", "Boats, Little", "x_y z", "İstanbul", "ﬁre Ⅳ ²"]
+    authors = ["", "Jane Doe", "Doe, Jane", "John Smith", "Unknown", "Джейн Доу", "J. R."]
+    letters = "abcdeé ñß-_1"
+
+    def name():
+        text = rnd.choice(names)
+        if text and rnd.random() < 0.3:         # a letter lost, another or one more
+            i = rnd.randrange(len(text))
+            text = text[:i] + rnd.choice(["", *letters]) + text[i + rnd.randrange(2):]
+        return text if rnd.random() < 0.95 else "".join(rnd.choices(letters, k=rnd.randrange(1, 14)))
+    pairs = []
+    for _ in range(count):
+        root = rnd.choice(["/b", "/b/", "", "/elsewhere"])
+        file = (name() or "book").replace("/", "")
+        path = "/b/" + rnd.choice(["", "Jane Doe/", f"{(name() or 'x').replace('/', '')}/"]) + file + rnd.choice([".mp3", "", "::album"])
+        lengths = [rnd.choice([0, 300, 1000, 1005, 1030, 1040, 1051, 1500]) for _ in range(3)]
+        n = rnd.randrange(4)
+        track = lambda i, d: {"path": f"{path}/{i}", "duration": float(d), "offset": 0.0, "title": ""}  # noqa: E731
+        before = [track(i, 100) for i in range(n)]
+        after = [track(i, rnd.choice([100, 200])) for i in range(n)] if rnd.random() < 0.3 else [track(i, 300 + i) for i in range(n)]
+        own = {k: v for k, v in (("title", name()), ("author", rnd.choice(authors))) if rnd.random() < 0.2}
+        title = rnd.choice([name(), file, scanner.metadata.guess_from_path(path.split("::")[0], root).get("title") or ""])
+        old = {"path": path, "root": root, "title": title, "author": rnd.choice(authors), "narrator": rnd.choice(["", "", "Sam"]),
+               "series": rnd.choice(["", "", "Saga"]), "year": rnd.choice(["", "", "1999"]), "duration": float(lengths[0]),
+               "tracks": json.dumps(before), "overrides": json.dumps(own) if own else rnd.choice([None, "{}"])}
+        title = name()
+        new = {"path": path, "root": root, "title": title or file, "duration": float(lengths[1]), "tracks": after,
+               "tagged": {"titles": [title, *([name()] if rnd.random() < 0.3 else [])] if title else [], "author": rnd.choice(authors)}}
+        pairs.append((old, new))
+    out = subprocess.run([TOOL, "same-book"], input="".join(json.dumps(p) + "\n" for p in pairs), capture_output=True, text=True, check=True)
+    bad, others = 0, 0
+    for (old, new), theirs in zip(pairs, out.stdout.splitlines(), strict=True):
+        now = {**new, "tracks": [scanner.Track(**t) for t in new["tracks"]]}
+        mine = [scanner._other_title(old, now), scanner._other_audio(old, now), scanner._another_book(old, now), scanner._half_written(old, now)]
+        others += mine[2]
+        if mine != json.loads(theirs):
+            bad += 1
+            if show and bad < 6:
+                print(f"python {mine}\nrust   {theirs}\n  {old}\n  {new}")
+    print(f"{count} pairs of books compared, {others} of them two books, {bad} differences")
+    return bad
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=("library", "database", "settings"))
+    ap.add_argument("what", choices=("library", "database", "settings", "same-book"))
     ap.add_argument("paths", nargs="*")
     ap.add_argument("--show", action="store_true")
     a = ap.parse_args()
     try:
         bad = {"library": lambda: library(a.paths, a.show), "database": lambda: database(a.paths[0], a.show),
-               "settings": lambda: settings(a.show)}[a.what]()
+               "settings": lambda: settings(a.show), "same-book": lambda: same_book(20000, a.show)}[a.what]()
     finally:
         shutil.rmtree(work)
     return 1 if bad else 0

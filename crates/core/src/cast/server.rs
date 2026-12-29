@@ -10,7 +10,7 @@ use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// Part of a file as an MP3 stream, with speed and effects already in it.
 #[derive(Debug, Clone)]
@@ -27,7 +27,8 @@ pub type Encoder = Box<dyn Fn(&Stream, Sink) -> Result<(), String> + Send + Sync
 
 #[derive(Default)]
 struct Offers {
-    files: HashMap<String, String>,
+    /// With the time the file was written.
+    files: HashMap<String, (String, Option<SystemTime>)>,
     streams: HashMap<String, Stream>,
     /// When a device began to read a stream.
     begun: HashMap<String, Instant>,
@@ -126,10 +127,12 @@ impl MediaServer {
     pub fn file_url(&self, path: &str, ip: IpAddr) -> std::io::Result<String> {
         let address = self.bind(ip)?;
         let mut offers = self.shared.offers();
-        let known = offers.files.iter().find(|(_, p)| *p == path).map(|(t, _)| t.clone());
+        // another picture in the same file gets another address: devices keep what they have fetched
+        let written = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+        let known = offers.files.iter().find(|(_, (p, w))| p == path && *w == written).map(|(t, _)| t.clone());
         let token = known.unwrap_or_else(|| {
             let t = token() + &splitext(path).1.to_lowercase();
-            offers.files.insert(t.clone(), path.to_string());
+            offers.files.insert(t.clone(), (path.to_string(), written));
             t
         });
         Ok(format!("http://{address}/media/{token}"))
@@ -206,7 +209,7 @@ fn serve(shared: &Shared, connection: &TcpStream) -> std::io::Result<()> {
         let (stream, file) = {
             let mut o = shared.offers();
             o.last_request = Some(Instant::now());
-            let found = (o.streams.get(token).cloned(), o.files.get(token).cloned());
+            let found = (o.streams.get(token).cloned(), o.files.get(token).map(|f| f.0.clone()));
             if found.0.is_some() && method == "GET" {
                 o.begun.entry(token.to_string()).or_insert_with(Instant::now);
             }
@@ -308,6 +311,9 @@ mod tests {
         let url = server.file_url(book.to_str().unwrap(), ip).unwrap();
         assert!(url.ends_with(".mp3") && url.contains("/media/"));
         assert_eq!(server.file_url(book.to_str().unwrap(), ip).unwrap(), url, "the same address for the same file");
+        let later = SystemTime::now() + Duration::from_secs(5);
+        File::options().write(true).open(&book).unwrap().set_modified(later).unwrap();
+        assert_ne!(server.file_url(book.to_str().unwrap(), ip).unwrap(), url, "another one after it was replaced");
         let (head, body) = ask(&url, "");
         assert!(head.contains("200 OK") && head.contains("audio/mpeg") && !head.contains("Access-Control"));
         assert_eq!(body, data);

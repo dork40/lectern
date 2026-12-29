@@ -198,11 +198,11 @@ impl CoverPicker {
         let Some(urls) = selected.and_then(|i| self.found.borrow().get(i).map(|f| f.full.clone())) else { return };
         self.apply.set_sensitive(false);
         self.stack.set_visible_child_name("loading");
-        let (me, dirs, path) = (self.clone(), self.app.dirs.clone(), self.book.path.clone());
+        let (me, dirs, id, path) = (self.clone(), self.app.dirs.clone(), self.book.id, self.book.path.clone());
         glib::spawn_future_local(async move {
             let work = move || {
                 let data = coversearch::fetch_image(&urls, 2048)?;
-                covers::keep(&dirs, &path, &data, now() as u64).map_err(|e| Error::Other(e.to_string()))
+                covers::keep(&dirs, id, &path, &data, now() as u64).map_err(|e| Error::Other(e.to_string()))
             };
             match gio::spawn_blocking(work).await.unwrap_or_else(|_| Err(Error::Other(String::new()))) {
                 Ok(path) => {

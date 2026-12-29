@@ -31,15 +31,23 @@ fn jpeg(path: &str) -> Option<Vec<u8>> {
     picture.save_to_bufferv("jpeg", &[("quality", "88")]).ok()
 }
 
+/// Another value for another book, for another cover of the same book, and for a picture that was replaced by one with
+/// the same name.
+type Cover = (i64, Option<String>, u64);
+
+fn cover(book: &Book) -> Cover {
+    (book.id, book.cover_path.clone(), book.cover_path.as_deref().map_or(0, crate::ui::cover::version))
+}
+
 #[derive(Default)]
 struct Sent {
     /// Book and title the device shows.
     text: Option<(i64, String)>,
-    /// Book whose cover OwnTone holds, and since when.
-    cover: Option<i64>,
+    /// The cover OwnTone holds, and since when.
+    cover: Option<Cover>,
     cover_at: Option<Instant>,
-    /// Book whose cover is in the file beside the pipe.
-    file: Option<i64>,
+    /// The cover in the file beside the pipe.
+    file: Option<Cover>,
 }
 
 pub struct AirPlay {
@@ -118,12 +126,14 @@ impl AirPlay {
         let Some(book) = player.book() else { return };
         let title = title(&book, &player);
         let mut sent = self.sent.borrow_mut();
-        if sent.file.replace(book.id) != Some(book.id) {
+        let shown = cover(&book);
+        if sent.file.as_ref() != Some(&shown) {
+            sent.file = Some(shown.clone());
             let (o, cover) = (self.owntone.clone(), book.cover_path.clone());
             let _ = self.texts.send(Box::new(move || o.set_cover(cover.as_deref().and_then(jpeg).as_deref())));
         }
         let Some(messages) = self.messages.clone() else { return };
-        let with_cover = sent.cover != Some(book.id);
+        let with_cover = sent.cover.as_ref() != Some(&shown);
         if with_cover && let Some(wait) = sent.cover_at.and_then(|t| COVERS_APART.checked_sub(t.elapsed())) {
             self.tell_soon(wait);
             return;
@@ -137,7 +147,7 @@ impl AirPlay {
         data.extend(message("core", "asar", book.author.as_bytes()));
         data.extend(message("core", "asal", book.title.as_bytes()));
         if with_cover {
-            (sent.cover, sent.cover_at) = (Some(book.id), Some(Instant::now()));
+            (sent.cover, sent.cover_at) = (Some(shown), Some(Instant::now()));
             // OwnTone tells the TV about a cover only with the next text after it
             let me = self.me.clone();
             glib::timeout_add_local_once(COVERS_APART, move || {

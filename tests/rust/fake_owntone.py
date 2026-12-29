@@ -4,6 +4,7 @@ pace of a real device and notes in fake.log, beside its settings, what it was to
 
 It says OWNTONE_AIRPLAY_SAMPLE_RATE somewhere, as an OwnTone with Lectern's fixes does.
 """
+import hashlib
 import json
 import os
 import re
@@ -65,7 +66,10 @@ def texts():
             code = bytes.fromhex(re.search(rb"<code>(\w+)</code>", item)[1].decode()).decode()
             found = re.search(rb'<data encoding="base64">\s*(.*?)</data>', item, re.S)
             value = base64.b64decode(found[1]) if found else b""
-            note(code, value=value.hex()[:8] if code == "PICT" else value.decode())
+            if code == "PICT":
+                note(code, value=value.hex()[:8], sum=hashlib.sha1(value).hexdigest(), time=time.monotonic())
+            else:
+                note(code, value=value.decode())
 
 
 class Api(BaseHTTPRequestHandler):

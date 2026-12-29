@@ -1,6 +1,6 @@
 //! Nothing the listener has stored may get lost, whatever state the files are in.
 use lectern_core::consts::write_atomic;
-use lectern_core::db::{Database, Scanned};
+use lectern_core::db::{Database, REMOVED_ROOT, Scanned, Tagged};
 use lectern_core::models::{Chapter, Kind, Track};
 use serde_json::{Map, json};
 use std::collections::HashSet;
@@ -23,6 +23,7 @@ fn scanned(path: &str) -> Scanned {
         fingerprint: "f".into(),
         cover_path: None,
         cover_source: None,
+        tagged: Tagged::default(),
     }
 }
 
@@ -84,6 +85,34 @@ fn a_scan_keeps_everything_from_the_listener() {
     db.upsert_book(&scanned("/lib/a.mp3")).unwrap();
     assert_eq!(db.book(id).unwrap().unwrap().position, 42.5);
     assert_eq!(db.bookmarks(id).unwrap()[0].note, "here");
+}
+
+/// Another book was saved over an old one.
+#[test]
+fn the_old_book_steps_aside_whole_or_not_at_all() {
+    let dir = tempfile::tempdir().unwrap();
+    let (db, raw) = open(&dir);
+    let old = db.upsert_book(&scanned("/lib/a.mp3")).unwrap();
+    db.save_progress(old, 42.5, None, true).unwrap();
+    db.add_bookmark(old, 12.0, "here").unwrap();
+    raw.execute("ALTER TABLE books ADD COLUMN later_version", []).unwrap();
+    raw.execute("UPDATE books SET later_version=7", []).unwrap();
+    let before = db.row(old).unwrap().unwrap();
+    let new = Scanned { title: "Dunes".into(), duration: 7.0, ..scanned("/lib/a.mp3") };
+    raw.execute_batch("CREATE TRIGGER full BEFORE INSERT ON books BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+        .unwrap();
+    assert!(db.detach(&before, &new).is_err());
+    assert_eq!(db.row(old).unwrap().unwrap(), before);
+    raw.execute_batch("DROP TRIGGER full").unwrap();
+    let id = db.detach(&before, &new).unwrap();
+    assert_ne!(id, old);
+    let b = db.book(id).unwrap().unwrap();
+    assert_eq!((b.title.as_str(), b.position, db.bookmarks(id).unwrap().len()), ("Dunes", 0.0, 0));
+    let mut kept = before;
+    kept.insert("path".into(), json!(format!("/lib/a.mp3::was {old}")));
+    kept.insert("root".into(), json!(REMOVED_ROOT));
+    assert_eq!(db.row(old).unwrap().unwrap(), kept);
+    assert_eq!(db.bookmarks(old).unwrap()[0].note, "here");
 }
 
 #[test]

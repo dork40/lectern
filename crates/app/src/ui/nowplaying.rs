@@ -23,6 +23,7 @@ mod imp {
     #[derive(Default)]
     pub struct Background {
         pub path: RefCell<Option<String>>,
+        pub version: Cell<u64>,
         pub texture: RefCell<Option<gdk::Texture>>,
         pub color: Cell<Option<Rgb>>,
     }
@@ -87,7 +88,9 @@ impl Background {
 
     fn set_cover(&self, path: Option<&str>) {
         let path = path.filter(|p| !p.is_empty()).map(str::to_string);
-        if *self.imp().path.borrow() == path && self.imp().texture.borrow().is_some() {
+        let version = path.as_deref().map_or(0, cover::version);
+        let same = self.imp().version.replace(version) == version;
+        if same && *self.imp().path.borrow() == path && self.imp().texture.borrow().is_some() {
             return;
         }
         self.imp().path.replace(path.clone());

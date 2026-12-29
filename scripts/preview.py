@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Try the Rust version beside the installed Lectern.
 
-    scripts/preview.py start      copy your library data, then open "Lectern Preview"
+    scripts/preview.py start      build the newest state, copy your library data, then open "Lectern Preview"
     scripts/preview.py remove     quit it and delete the copy again
 
 It is a program of its own: other name, other application ID, other folders. Your library data is only read, once, for the
 copy; places, bookmarks and settings changed in the preview stay in the preview. The preview reads your audio files,
 but is built without the ability to change them.
 """
+import filecmp
 import os
 import shutil
 import sqlite3
@@ -86,12 +87,18 @@ def copy_data():
 
 
 def build():
-    if not PROGRAM.exists():
+    """The newest state of this folder. Quick when nothing has changed since the last time."""
+    built = HERE / "target/preview-build/release/lectern"
+    if not built.exists():
         print("Building it first, this takes a few minutes …", flush=True)
+    if shutil.which("cargo") or not PROGRAM.exists():
         subprocess.run(["nice", "cargo", "build", "--release", "-j4", "-p", "lectern", "--features", "preview", "--target-dir",
                         HERE / "target/preview-build"], cwd=HERE, check=True)
+    if built.exists() and not (PROGRAM.exists() and filecmp.cmp(built, PROGRAM, shallow=False)):
+        quit_it()       # an old one would only come to the front
         PROGRAM.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(HERE / "target/preview-build/release/lectern", PROGRAM)
+        shutil.copy2(built, f"{PROGRAM}.new")
+        os.replace(f"{PROGRAM}.new", PROGRAM)
 
 
 def running():
@@ -112,7 +119,7 @@ def start():
     print("Lectern Preview is starting.")
 
 
-def remove():
+def quit_it():
     if running():
         subprocess.run(["gdbus", "call", "--session", "--dest", BUS, "--object-path", "/org/mpris/MediaPlayer2",
                         "--method", "org.mpris.MediaPlayer2.Quit"], stdout=subprocess.DEVNULL)
@@ -122,6 +129,10 @@ def remove():
                 sys.exit("Lectern Preview doesn't quit. Close it, then try again.")
             time.sleep(0.2)
         time.sleep(1)
+
+
+def remove():
+    quit_it()
     data, cache, state = folders("lectern-preview")
     if data.exists() and not (data / MARK).exists():
         sys.exit(f"{data} wasn't made by this script, so it stays.")

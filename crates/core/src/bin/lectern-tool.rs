@@ -7,6 +7,7 @@
 //!     lectern-tool covers TITLE AUTHOR      covers found online (LECTERN_COVER_SERVER: a stand-in), as JSON
 //!     lectern-tool best-cover TITLE AUTHOR  the one that would be taken without asking
 //!     lectern-tool rewrite                  read everything in the library and store it again unchanged
+//!     lectern-tool same-book                 lines of [stored row, book found there now]: is it another one?
 //!     lectern-tool test-scan | test-open PATH   driven by tests/rust/rust_scanner.py
 use lectern_core::consts::Dirs;
 use lectern_core::db::{Database, Scanned};
@@ -27,6 +28,7 @@ fn book_json(b: &Scanned) -> Value {
         "duration": b.duration, "tracks": b.tracks.iter().map(Track::to_json).collect::<Vec<_>>(),
         "chapters": b.chapters.iter().map(Chapter::to_json).collect::<Vec<_>>(), "signature": b.signature,
         "fingerprint": b.fingerprint, "cover_path": b.cover_path, "cover_source": b.cover_source,
+        "tagged": {"titles": b.tagged.titles, "author": b.tagged.author},
     })
 }
 
@@ -137,6 +139,45 @@ fn main() -> Result<()> {
             let o = lectern_core::cast::owntone::OwnTone::new(&dirs.data);
             o.start()?;
             o.stop();
+        }
+        ["same-book"] => {
+            use lectern_core::samebook::{another_book, half_written, other_audio, other_title};
+            for l in std::io::stdin().lock().lines() {
+                let l = loads(&l?)?;
+                let (old, new) = (l[0].as_object().ok_or("no row")?, &l[1]);
+                let text = |k: &str| new[k].as_str().unwrap_or("").to_string();
+                let tracks = new["tracks"].as_array().into_iter().flatten().filter_map(Track::from_json);
+                let titles = new["tagged"]["titles"].as_array().into_iter().flatten();
+                let new = Scanned {
+                    path: text("path"),
+                    root: text("root"),
+                    kind: lectern_core::models::Kind::File,
+                    title: text("title"),
+                    author: text("author"),
+                    narrator: String::new(),
+                    series: String::new(),
+                    series_index: String::new(),
+                    year: String::new(),
+                    duration: new["duration"].as_f64().unwrap_or(0.0),
+                    tracks: tracks.collect(),
+                    chapters: vec![],
+                    signature: String::new(),
+                    fingerprint: String::new(),
+                    cover_path: None,
+                    cover_source: None,
+                    tagged: lectern_core::db::Tagged {
+                        titles: titles.filter_map(|t| t.as_str().map(str::to_string)).collect(),
+                        author: new["tagged"]["author"].as_str().unwrap_or("").into(),
+                    },
+                };
+                let told = json!([
+                    other_title(old, &new),
+                    other_audio(old, &new),
+                    another_book(old, &new),
+                    half_written(old, &new)
+                ]);
+                println!("{}", dumps(&told));
+            }
         }
         ["rewrite"] => {
             let db = Database::open(&dirs.db())?;

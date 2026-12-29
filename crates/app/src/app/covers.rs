@@ -46,7 +46,7 @@ fn look(dirs: &Dirs, b: &Book, offline_until: &mut Option<Instant>) -> Outcome {
         let Some(f) = found else { return Ok(None) };
         let data = coversearch::fetch_image(&f.full, 2048)?;
         log::info!("a cover from {} (score {:.2})", f.source.name(), f.score);
-        covers::keep(dirs, &b.path, &data, now() as u64).map(Some).map_err(|e| Error::Other(e.to_string()))
+        covers::keep(dirs, b.id, &b.path, &data, now() as u64).map(Some).map_err(|e| Error::Other(e.to_string()))
     });
     match found {
         Ok(Some(path)) => Outcome::Found(path.to_string_lossy().into_owned()),
@@ -138,9 +138,24 @@ impl Lectern {
         self.events.emit(&Event::BookUpdated(id));
     }
 
+    /// After a scan: show pictures that were replaced by others with the same name.
+    pub(super) fn look_at_covers(self: &Rc<Self>) {
+        let me = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let paths = crate::ui::cover::replaced().await;
+            let Some(app) = me.upgrade().filter(|_| !paths.is_empty()) else { return };
+            paths.iter().for_each(|p| crate::ui::cover::forget(p));
+            if app.player.book().and_then(|b| b.cover_path.clone()).is_some_and(|p| paths.contains(&p)) {
+                app.events.emit(&Event::Book);
+            }
+            app.events.emit(&Event::Library);
+        });
+    }
+
     /// Use the picture in this file as the book's cover.
     pub fn choose_cover(&self, book: &Book, file: &std::path::Path) -> bool {
-        let kept = std::fs::read(file).and_then(|data| covers::keep(&self.dirs, &book.path, &data, now() as u64));
+        let kept =
+            std::fs::read(file).and_then(|data| covers::keep(&self.dirs, book.id, &book.path, &data, now() as u64));
         match kept {
             Ok(p) => self.set_cover(book.id, &p.to_string_lossy(), "user"),
             Err(e) => {

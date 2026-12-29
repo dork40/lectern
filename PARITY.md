@@ -1,20 +1,13 @@
 # Lectern in Rust: what the Python version does, and what the Rust one does
 
 Every feature, setting, shortcut, command-line option, media-key action and stored file of the Python
-version (0.10.0, main at ffd8b6c), taken from its code and tests.
+version (0.10.1 and what came after it, main at 6139396), taken from its code and tests.
 
 - **done**: works like the Python version, and the test named beside it proves it
 - **partial**: works, but something named in the row is still missing or not proven
 - **missing**: not in the Rust version yet
 
 `scripts/parity.py` counts the rows and checks that every test named here exists.
-
-Not in the list yet, because it came to the Python version later: another book in the place of a known one. Two books that
-swap their names keep their own places (https://github.com/dork40/lectern/pull/33), and a different book saved over the
-file of an old one starts from the beginning, with the old place kept hidden
-(https://github.com/dork40/lectern/pull/37: `_another_book`, `_half_written`, `_changed_since` in scanner.py, `detach` in
-db.py, setting `half_written`; tests `test_another_book_in_its_place.py`, `test_overwritten_book.py`). The Rust version
-still goes by the path alone there.
 
 Not in the list: syncing with Smart AudioBook Player. The desktop app never had it, only Lectern for
 Android does.
@@ -93,6 +86,8 @@ Android does.
 | L17 | Library folders are watched (2.5 s after the last change, 5000 folders at most) | scanner.py LibraryWatcher | done | `new_book_appears_by_itself` |
 | L18 | The loaded book follows a scan (moved files, new chapters, new cover) | app.py _on_scan_finished | done | `moved_book_is_followed`, `loaded_book_follows_its_files` |
 | L19 | Scan progress in the window | ui/library.py | done | `progress_of_a_scan` |
+| L20 | Two books that swap names or places keep their own places; a book that gets the name of an old one doesn't get its place | scanner.py _part_swapped, db.py detach | done | `test_another_book_in_its_place.py` through `rust_scanner.py`, `the_old_book_steps_aside_whole_or_not_at_all` |
+| L21 | A different book saved over an old one's file starts from the beginning, also when it is scanned half copied or opened before a scan; the old place stays hidden and comes back with its file | scanner.py _another_book, _half_written, _changed_since | done | `test_overwritten_book.py` through `rust_scanner.py`, `another_book_over_the_loaded_one`, `compare.py same-book` |
 
 ## Playback
 
@@ -136,6 +131,7 @@ Android does.
 | M1 | Name `org.mpris.MediaPlayer2.lectern`; Raise, Quit and the root properties | mpris.py | done | `second_start_and_command_line` |
 | M2 | Play, Pause, PlayPause, Stop, Next, Previous, Seek, SetPosition | mpris.py | done | `media_keys` |
 | M3 | PlaybackStatus, Rate, Volume, Position, Metadata, Can…; change signals; Seeked | mpris.py | done | `media_keys` |
+| M4 | A replaced cover gets a new address in the player display, also after a restart (`$XDG_CACHE_HOME/lectern/art/`) | mpris.py _art_url | done | `a_replaced_cover_gets_an_address_of_its_own` |
 
 ## Window
 
@@ -159,6 +155,7 @@ Android does.
 | W16 | Keyboard shortcuts window, About | window.py, app.py | done | `keyboard` opens both |
 | W17 | Nothing is redrawn while hidden, or when nothing visible changed | ui/nowplaying.py on_screen, widgets.py move_bar | done | `nothing_is_drawn_when_nothing_changes` |
 | W18 | Themes recolour the window at once | themes.py | done | `settings_from_the_dialogs` |
+| W19 | A cover replaced by another one with the same name shows without a restart | app.py _look_at_covers, ui/cover.py | done | `replaced_cover_shows_everywhere` |
 
 ## Keyboard
 
@@ -182,6 +179,7 @@ Android does.
 | C4 | DLNA / UPnP | renderers.py DlnaSession | done | against a stand-in: `plays_on_dlna`; not tried on a real one |
 | C5 | AirPlay through OwnTone, pairing with a code | airplay.py | done | against stand-ins for the TV and OwnTone: `plays_over_airplay`, `compare_pairings.py` (also with pyatv's simulated TV); not tried with a real OwnTone and TV |
 | C6 | Finding devices, Play On menu, firewall help | cast.py CastManager, ui/widgets.py CastButton | done | `plays_on_dlna`, `plays_on_a_chromecast` find the stand-ins by mDNS and SSDP; `device_that_cannot_reach_us`, `a_rule_for_this_network_only` |
+| C7 | A replaced or newly chosen cover reaches the device | cast.py register, airplay.py _cover | done | against stand-ins: `plays_over_airplay`, `only_what_is_offered_and_only_while_it_is` |
 
 ## Trying it beside the installed Lectern
 

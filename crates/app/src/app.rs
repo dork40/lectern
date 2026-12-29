@@ -194,7 +194,10 @@ impl Lectern {
             }
             Event::SleepEndedByPause => self.toast("Sleep timer off"),
             Event::Casting if self.player.cast_name().is_none() => self.toast("Playing on this computer"),
-            Event::ScanFinished(stats) => self.on_scan_finished(stats),
+            Event::ScanFinished(stats) => {
+                self.on_scan_finished(stats);
+                self.look_at_covers();
+            }
             _ => {}
         }
         if let Some(keys) = self.media_keys.get() {

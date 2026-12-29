@@ -3,7 +3,7 @@ pub mod app;
 mod audiofx;
 pub mod cast;
 pub mod events;
-mod logging;
+pub mod logging;
 mod platform;
 pub mod player;
 mod sleep;

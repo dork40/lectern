@@ -126,6 +126,18 @@ fn main() -> Result<()> {
             let found = lectern_core::coversearch::best(title, author).map_err(|e| e.to_string())?;
             println!("{}", dumps(&found.map_or(Value::Null, |f| json!([f.title, f.source.name(), f.score]))));
         }
+        #[cfg(unix)]
+        ["pair", host, code, id, name] => {
+            use lectern_core::cast::airplay::{PORT, Pairing, save};
+            let paired = Pairing::begin(host, PORT)?.finish(code)?;
+            save(&dirs.data.join("airplay-pairings.json"), id, name, &paired.auth_key)?;
+        }
+        #[cfg(unix)]
+        ["owntone"] => {
+            let o = lectern_core::cast::owntone::OwnTone::new(&dirs.data);
+            o.start()?;
+            o.stop();
+        }
         ["rewrite"] => {
             let db = Database::open(&dirs.db())?;
             for b in db.all_books()? {

@@ -55,6 +55,9 @@ fn uri(path: &str) -> String {
     glib::filename_to_uri(path, None).map(Into::into).unwrap_or_default()
 }
 
+/// A device that hasn't answered for this long is gone.
+const SILENCE: Duration = Duration::from_secs(30);
+
 /// None is the usual sound of this computer.
 fn own_sink() -> Result<Option<gst::Element>, glib::Error> {
     // e.g. "fakesink sync=true" for tests
@@ -453,6 +456,12 @@ impl Player {
         self.casting_changed();
     }
 
+    fn device_failed(&self, text: &str) {
+        self.playing.set(false);
+        self.stop_casting();
+        self.events.emit(&Event::PlaybackError(text.into()));
+    }
+
     /// AirPlay broke down.
     pub fn output_lost(&self, text: &str) {
         self.stop_casting();
@@ -513,9 +522,7 @@ impl Player {
                 };
             }
             Status::Failed(text) => {
-                self.playing.set(false);
-                self.stop_casting();
-                self.events.emit(&Event::PlaybackError(text));
+                self.device_failed(&text);
                 return;
             }
         };
@@ -659,6 +666,10 @@ impl Player {
             let me = self.me.clone();
             let id = glib::timeout_add_local(Duration::from_millis(250), move || {
                 if let Some(p) = me.upgrade() {
+                    if p.remote().is_some_and(|r| r.silent_for() > SILENCE) {
+                        p.device_failed("The device doesn't answer any more");
+                        return glib::ControlFlow::Continue;
+                    }
                     let pos = p.position();
                     p.events.emit(&Event::Position(pos));
                     p.check_chapter(pos);

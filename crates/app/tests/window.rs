@@ -9,7 +9,7 @@ use lectern_core::consts::Dirs;
 use lectern_core::db::Database;
 use lectern_core::models::Book;
 use lectern_core::scanner::Scanner;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::cell::Cell;
 use std::future::Future;
 use std::path::PathBuf;
@@ -50,6 +50,13 @@ tests!(
     missing_covers_are_fetched,
     find_cover_and_embed_it,
     details_into_the_files,
+    plays_on_a_chromecast,
+    chromecast_goes_through_the_files,
+    plays_on_a_roku,
+    plays_on_a_limited_roku,
+    plays_on_dlna,
+    plays_over_airplay,
+    device_that_cannot_reach_us,
 );
 
 fn main() {
@@ -58,6 +65,9 @@ fn main() {
     if let [flag, name] = &args[..]
         && flag == "--run"
     {
+        if std::env::var("LECTERN_DEBUG").is_ok_and(|d| !d.is_empty()) {
+            lectern::logging::set_up(&Dirs::from_env().state);
+        }
         // a panic inside a task would only end the task
         let report = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
@@ -850,6 +860,7 @@ fn find_cover_and_embed_it() {
         picker.dialog.present(Some(&w.window));
         let shows = |p: &'static str| picker.stack.visible_child_name().is_some_and(|n| n == p);
         until("results", || shows("results")).await;
+        until("the dialog", || picker.dialog.is_mapped() && !labels(&picker.dialog).is_empty()).await;
         let texts = labels(&picker.dialog);
         assert!(texts.iter().any(|t| t == "iTunes · 100% match"), "{texts:?}");
         for (query, page) in [("offline", "offline"), ("unknown", "empty"), ("Small Hours Penny Arden", "results")] {
@@ -965,5 +976,403 @@ fn goes_back_after_a_long_break() {
         app.player.play();
         until("the sound", || app.player.position() > 50.2).await;
         assert!(app.player.position() < 53.0);
+    });
+}
+
+// ------------------------------------------------------------ other devices
+/// What the stand-ins from fake_devices.py noted since the last time.
+fn devices(path: &str) -> Vec<Value> {
+    use std::io::{Read, Write};
+    let mut s = std::net::TcpStream::connect("10.77.0.1:9999").unwrap();
+    s.write_all(format!("GET {path} HTTP/1.1\r\nConnection: close\r\n\r\n").as_bytes()).unwrap();
+    let mut answer = String::new();
+    s.read_to_string(&mut answer).unwrap();
+    serde_json::from_str(answer.split_once("\r\n\r\n").unwrap().1).unwrap()
+}
+
+/// Something of this kind that a device noted. The log is emptied by `devices("/log")` only.
+fn noted(device: &str, what: &str) -> Option<Value> {
+    devices("/").into_iter().rfind(|e| e["device"] == device && e["what"] == what)
+}
+
+/// Open the menu, wait for the devices and choose one.
+async fn play_on(app: &Rc<Lectern>, w: &Rc<MainWindow>, name: &'static str) {
+    w.open_now_playing();
+    until("the page", || w.now_playing.root.is_mapped()).await;
+    let all = descendants(w.now_playing.root.upcast_ref());
+    let mut buttons = all.iter().filter_map(|w| w.downcast_ref::<gtk::MenuButton>());
+    let button = buttons.find(|b| b.tooltip_text().is_some_and(|t| t == "Play On…")).unwrap();
+    button.popup();
+    let popover = button.popover().unwrap();
+    until("the search", || app.cast.scanning()).await;
+    assert!(labels(&popover).iter().any(|l| l == "Looking for TVs and speakers…"));
+    until("the devices", || !app.cast.scanning()).await;
+    let list = descendants(popover.upcast_ref()).into_iter().find_map(|w| w.downcast::<gtk::ListBox>().ok()).unwrap();
+    let title = |i| list.row_at_index(i).map(|r| r.downcast::<adw::ActionRow>().unwrap().title().to_string());
+    let titles: Vec<String> = (0..).map_while(title).collect();
+    // the Roku speaks no AirPlay here, so it is there as a Roku
+    let expected = ["This Computer", "Bedroom TV", "Den &amp; Roku", "Kitchen &lt;Speaker&gt;", "Living Room"];
+    assert_eq!(titles, expected);
+    let row = list.row_at_index(titles.iter().position(|t| t == name).unwrap() as i32).unwrap();
+    list.emit_by_name::<()>("row-activated", &[&row]);
+}
+
+fn shows(w: &impl IsA<gtk::Widget>, text: &str) -> bool {
+    labels(w).iter().any(|l| l == text)
+}
+
+fn plays_on_a_chromecast() {
+    scanned();
+    with_app(&[], |app, w| async move {
+        devices("/log");
+        let b = find(&app.db, "Quiet Orbit");
+        app.play_book(&b, Some(50.0), true);
+        until("the sound", || app.player.position() > 50.3).await;
+        play_on(&app, &w, "Living Room").await;
+        until("the device", || app.player.cast_name().is_some_and(|n| n == "Living Room")).await;
+        until("the file", || noted("chromecast", "fetched").is_some()).await;
+        let (load, file) = (noted("chromecast", "LOAD").unwrap(), noted("chromecast", "fetched").unwrap());
+        let start = load["currentTime"].as_f64().unwrap();
+        assert!(start > 50.3 && start < 70.0 && load["autoplay"] == true, "{load}");
+        assert_eq!(
+            (&load["metadata"]["albumName"], &load["metadata"]["artist"]),
+            (&json!("The Quiet Orbit"), &json!("Mara Ellison"))
+        );
+        assert_eq!(
+            (&file["path"], &file["status"], &file["type"]),
+            (&json!("media"), &json!(206), &json!("audio/mp4"))
+        );
+        assert_eq!(file["audio"], true);
+        assert!(shows(&w.now_playing.root, "Playing on Living Room"));
+        until("the place there", || app.player.position() > start + 2.0).await;
+        assert!(app.player.position() < start + 6.0 && app.player.playing());
+        until("an answer to the question if we are still there", || noted("chromecast", "PONG").is_some()).await;
+
+        app.player.seek(20.0);
+        until("the jump", || noted("chromecast", "SEEK").is_some_and(|s| s["currentTime"] == 20.0)).await;
+        until("the new place", || app.player.position() > 20.5).await;
+        app.player.pause();
+        until("the pause", || noted("chromecast", "PAUSE").is_some()).await;
+        let at = app.player.position();
+        assert!(near(app.book(b.id).unwrap().position, at, 0.5), "saved on pause as always");
+        pause(1500).await;
+        assert!(near(app.player.position(), at, 1.2) && !app.player.playing());
+        pause(2000).await;
+        // somebody uses the remote control of the TV
+        devices("/set?device=chromecast&state=playing");
+        until("following the TV", || app.player.playing()).await;
+        devices("/set?device=chromecast&state=paused");
+        until("following the TV", || !app.player.playing()).await;
+
+        // the network was away for a moment: a new connection to the same player
+        devices("/set?device=chromecast&cut=1");
+        devices("/log");
+        // another speed comes as a stream
+        app.player.play();
+        until("the sound", || noted("chromecast", "PLAY").is_some()).await;
+        devices("/log");
+        let at = app.player.position();
+        app.set_rate(2.0);
+        until("the stream", || noted("chromecast", "fetched").is_some_and(|f| f["path"] == "stream")).await;
+        assert_eq!(noted("chromecast", "fetched").unwrap()["type"], "audio/mpeg");
+        let start = Instant::now();
+        until("twice as fast", || app.player.position() > at + 7.0).await;
+        assert!(start.elapsed() > Duration::from_millis(2500) && start.elapsed() < Duration::from_secs(6));
+        app.player.set_fade(0.5);
+        until("a lower volume", || noted("chromecast", "SET_VOLUME").is_some_and(|v| v["volume"]["level"] == 0.4))
+            .await;
+        app.player.set_fade(1.0);
+        until("the volume before", || noted("chromecast", "SET_VOLUME").is_some_and(|v| v["volume"]["level"] == 0.8))
+            .await;
+
+        // back to this computer
+        let at = app.player.position();
+        app.player.stop_casting();
+        assert!(app.player.cast_name().is_none() && app.player.playing());
+        until("the sound here", || app.player.position() > at + 0.5).await;
+        assert!(app.player.position() < at + 5.0);
+        until("the end there", || noted("chromecast", "STOP").is_some()).await;
+        until("the end of the line", || noted("chromecast", "hung up").is_some()).await;
+    });
+}
+
+fn chromecast_goes_through_the_files() {
+    scanned();
+    with_app(&[], |app, w| async move {
+        devices("/log");
+        let b = find(&app.db, "Lantern Keeper");
+        app.play_book(&b, Some(60.0), true);
+        play_on(&app, &w, "Living Room").await;
+        until("the file", || noted("chromecast", "fetched").is_some()).await;
+        until("the place", || app.player.position() > 61.0).await;
+        devices("/log");
+        devices("/set?device=chromecast&finished=1");
+        until("the last file", || noted("chromecast", "LOAD").is_some_and(|l| l["currentTime"] == 0.0)).await;
+        until("its sound", || app.player.position() > b.tracks[3].offset + 0.5).await;
+        assert_eq!(app.player.chapter_index(), Some(3));
+        // a jump back into another file
+        app.player.seek(30.0);
+        until("the second file", || {
+            noted("chromecast", "LOAD")
+                .is_some_and(|l| near(l["currentTime"].as_f64().unwrap(), 30.0 - b.tracks[1].offset, 0.01))
+        })
+        .await;
+        app.player.seek(b.duration - 5.0);
+        until("the last file", || app.player.position() > b.duration - 4.5).await;
+        // closed on the TV: paused here, and it can go on there
+        devices("/log");
+        devices("/set?device=chromecast&closed=1");
+        until("the pause", || !app.player.playing()).await;
+        assert!(app.player.position() > b.duration - 5.0);
+        app.player.play();
+        until("the app again", || noted("chromecast", "LAUNCH").is_some()).await;
+        until("the sound", || app.player.position() > b.duration - 3.0).await;
+        devices("/set?device=chromecast&finished=1");
+        until("the end", || app.book(b.id).unwrap().finished).await;
+        assert!(!app.player.playing() && near(app.player.position(), b.duration, 0.01));
+        // quitting stops the TV as well
+        app.player.seek(3.0);
+        app.player.play();
+        until("the sound", || app.player.position() > 4.0).await;
+        devices("/log");
+    });
+    until_now("the TV to stop", || noted("chromecast", "STOP").is_some());
+}
+
+/// The same outside the app.
+fn until_now(what: &str, f: impl Fn() -> bool) {
+    let start = Instant::now();
+    while !f() {
+        assert!(start.elapsed() < Duration::from_secs(5), "waited in vain for: {what}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn plays_on_a_roku() {
+    scanned();
+    with_app(&[], |app, w| async move {
+        devices("/set?device=roku&limited=0&assistant=1&state=idle");
+        devices("/log");
+        let b = find(&app.db, "Small Hours");
+        app.play_book(&b, Some(10.0), false);
+        app.set_rate(2.0);
+        play_on(&app, &w, "Den &amp; Roku").await;
+        until("the stream", || noted("roku", "stream ended").is_some()).await;
+        let (launch, file) = (noted("roku", "/launch/782875").unwrap(), noted("roku", "fetched").unwrap());
+        assert_eq!((&launch["artistName"], &launch["songFormat"]), (&json!("Penny Arden"), &json!("mp3")));
+        assert_eq!(
+            (&file["path"], &file["type"], &file["audio"]),
+            (&json!("stream"), &json!("audio/mpeg"), &json!(true))
+        );
+        // what is left of the 30 s, at twice the speed, with 160 kbit/s
+        let bytes = noted("roku", "stream ended").unwrap()["bytes"].as_f64().unwrap();
+        assert!(near(bytes / 20_000.0, 10.0, 0.5), "{bytes}");
+        until("the pause it needs, as it always starts by itself", || noted("roku", "/keypress/Play").is_some())
+            .await;
+        assert!(near(app.player.position(), 10.0, 2.5) && !app.player.playing());
+        devices("/log");
+        let from = app.player.position();
+        app.player.play();
+        until("the place there", || app.player.position() > from + 2.0).await;
+        app.player.pause();
+        until("the key", || noted("roku", "/keypress/Play").is_some()).await;
+        assert!(w.now_playing.root.is_mapped() && shows(&w.now_playing.root, "Playing on Den & Roku"));
+        // effects are in the stream, so changing them makes a new one
+        devices("/log");
+        let mut fx = app.effects_for(None).0;
+        fx.boost = 2.0;
+        app.set_effects(&fx, true);
+        until("a new stream", || noted("roku", "stream ended").is_some()).await;
+        until("the pause again", || noted("roku", "/keypress/Play").is_some()).await;
+        app.player.play();
+        pause(1500).await;
+        app.player.stop_casting();
+        until("the end there", || noted("roku", "/keypress/Back").is_some()).await;
+    });
+}
+
+/// How every Roku comes from the shop: it takes orders, but doesn't say where it is.
+fn plays_on_a_limited_roku() {
+    scanned();
+    with_app(&[], |app, w| async move {
+        devices("/set?device=roku&limited=1&assistant=1&state=idle");
+        devices("/log");
+        let b = find(&app.db, "Small Hours");
+        app.play_book(&b, Some(24.0), true);
+        play_on(&app, &w, "Den &amp; Roku").await;
+        until("the stream", || noted("roku", "fetched").is_some()).await;
+        let from = app.player.position();
+        until("our own clock", || app.player.position() > from + 0.7).await;
+        app.player.pause();
+        until("the key", || noted("roku", "/keypress/Play").is_some()).await;
+        let at = app.player.position();
+        pause(1200).await;
+        assert!(near(app.player.position(), at, 0.4), "{at} {}", app.player.position());
+        app.player.play();
+        until("the end", || app.book(b.id).unwrap().finished).await;
+        app.player.stop_casting();
+        // without the channel the listener is told what to do
+        devices("/set?device=roku&limited=1&assistant=0");
+        app.play_book(&find(&app.db, "Quiet Orbit"), Some(24.0), true);
+        let told = Rc::new(std::cell::RefCell::new(String::new()));
+        let t = told.clone();
+        app.events.connect(move |e| {
+            if let Event::PlaybackError(text) = e {
+                t.replace(text.clone());
+            }
+        });
+        play_on(&app, &w, "Den &amp; Roku").await;
+        until("the advice", || told.borrow().contains("Media Assistant")).await;
+        assert!(app.player.cast_name().is_none() && !app.player.playing());
+        devices("/set?device=roku&limited=0&assistant=1&state=idle");
+    });
+}
+
+fn plays_on_dlna() {
+    scanned();
+    with_app(&[], |app, w| async move {
+        devices("/log");
+        app.play_book(&find(&app.db, "Quiet Orbit"), Some(30.0), true);
+        play_on(&app, &w, "Kitchen &lt;Speaker&gt;").await;
+        until("the sound there", || noted("dlna", "Play").is_some()).await;
+        let about = noted("dlna", "SetAVTransportURI").unwrap()["about"].to_string();
+        assert!(
+            about.contains("Quiet Orbit") && about.contains("Mara Ellison") && about.contains("/stream/"),
+            "{about}"
+        );
+        assert_eq!(noted("dlna", "fetched").unwrap()["audio"], true);
+        let from = app.player.position();
+        until("the place there", || app.player.position() > from + 2.0).await;
+        app.player.set_fade(0.5);
+        until("half as loud", || noted("dlna", "SetVolume").is_some_and(|v| v["volume"] == 20)).await;
+        app.player.set_fade(1.0);
+        until("as before", || noted("dlna", "SetVolume").is_some_and(|v| v["volume"] == 40)).await;
+        app.player.pause();
+        until("the pause", || noted("dlna", "Pause").is_some()).await;
+        // from one device to the next, without a word from here
+        play_on(&app, &w, "Living Room").await;
+        until("the other device", || app.player.cast_name().is_some_and(|n| n == "Living Room")).await;
+        until("the end there", || noted("dlna", "Stop").is_some()).await;
+        until("the file", || noted("chromecast", "fetched").is_some()).await;
+        assert_eq!(noted("chromecast", "LOAD").unwrap()["autoplay"], false);
+        assert!(!app.player.playing() && app.player.position() > from + 1.5);
+    });
+}
+
+fn plays_over_airplay() {
+    scanned();
+    let folder = Dirs::from_env().data;
+    let owntone = folder.join("owntone/fake.log");
+    let told = move |what: &str| {
+        let text = std::fs::read_to_string(&owntone).unwrap_or_default();
+        let mut lines = text.lines().map(|l| serde_json::from_str::<Value>(l).unwrap()).rev();
+        lines.find(|e| e["what"] == what)
+    };
+    let last = told.clone();
+    with_app(&[], move |app, w| async move {
+        devices("/log");
+        let b = find(&app.db, "Lantern Keeper");
+        app.play_book(&b, Some(5.0), true);
+        let answer = async |code: &str, response: &str| {
+            until("the question", || w.window.visible_dialog().is_some()).await;
+            let dialog = w.window.visible_dialog().unwrap();
+            let entry = descendants(dialog.upcast_ref()).into_iter().find_map(|w| w.downcast::<gtk::Entry>().ok());
+            entry.unwrap().set_text(code);
+            dialog.emit_by_name_with_details::<()>("response", glib::Quark::from_str(response), &[&response]);
+            dialog.force_close();
+            until("no dialog", || w.window.visible_dialog().is_none()).await;
+            until("the end of it", || app.cast.connecting().is_none()).await;
+        };
+        play_on(&app, &w, "Bedroom TV").await;
+        until("the code on the TV", || noted("airplay", "shows a code").is_some()).await;
+        answer("0123", "cancel").await;
+        assert!(app.player.cast_name().is_none() && app.player.playing());
+        play_on(&app, &w, "Bedroom TV").await;
+        answer("4321", "pair").await;
+        assert!(noted("airplay", "wrong code").is_some() && app.player.cast_name().is_none());
+        assert!(!folder.join("airplay-pairings.json").exists());
+        play_on(&app, &w, "Bedroom TV").await;
+        answer("0123", "pair").await;
+        let paired = noted("airplay", "paired").unwrap();
+        assert_eq!(paired["id"], "929D3B75E92FEDA6");
+        let file = std::fs::read(folder.join("airplay-pairings.json")).unwrap();
+        let entry = serde_json::from_slice::<Value>(&file).unwrap()["AA:BB:CC:00:11:22"].clone();
+        let key = entry["auth_key"].as_str().unwrap();
+        assert!(key.len() == 192 && key.ends_with(paired["key"].as_str().unwrap()) && entry["name"] == "Bedroom TV");
+        assert_eq!(key[64..128], *paired["controller"].as_str().unwrap());
+
+        until("the device", || app.player.cast_name().is_some_and(|n| n == "Bedroom TV")).await;
+        let start = told("started").unwrap();
+        assert_eq!(start["speakers"], json!([[187_723_558_162_722u64, "Bedroom TV", key]]));
+        assert_eq!(start["devices"], json!(["Bedroom TV"]));
+        assert_eq!(told("PUT /outputs/set").unwrap()["body"], json!({"outputs": ["187723558162722"]}));
+        until("the title", || told("minm").is_some()).await;
+        assert_eq!(
+            (&told("asal").unwrap()["value"], &told("asar").unwrap()["value"]),
+            (&json!("The Lantern Keeper"), &json!("Jonah Pike"))
+        );
+        until("the cover", || told("PICT").is_some_and(|p| p["value"] == "ffd8ffe0")).await;
+        until("the cover for later", || folder.join("owntone/music/lectern.jpg").exists()).await;
+        // what is heard lags behind what is made
+        let at = app.player.position();
+        until("the place there", || app.player.position() > at + 3.0).await;
+        app.player.pause();
+        until("the pause", || told("PUT /player/pause").is_some()).await;
+        let at = app.player.position();
+        pause(700).await;
+        assert!(near(app.player.position(), at, 0.05));
+        app.player.seek(60.0);
+        until("the flush", || told("pfls").is_some()).await;
+        app.player.play();
+        until("going on", || told("PUT /player/play").is_some()).await;
+        until("the other title", || told("minm").is_some_and(|t| t["value"] == json!(b.chapters[2].title))).await;
+        app.player.set_fade(0.5);
+        until("half as loud", || told("PUT /outputs/187723558162722").is_some_and(|v| v["body"]["volume"] == 30))
+            .await;
+        app.player.set_fade(1.0);
+        until("as before", || told("PUT /outputs/187723558162722").is_some_and(|v| v["body"]["volume"] == 60)).await;
+        let at = app.player.position();
+        app.player.stop_casting();
+        until("the sound here", || app.player.position() > at + 0.4).await;
+        until("the end of OwnTone", || told("ended").is_some()).await;
+        assert!(told("ended").unwrap()["loud"].as_i64() > Some(500), "there was sound in the pipe");
+        // again, now without a code; then OwnTone dies
+        play_on(&app, &w, "Bedroom TV").await;
+        until("the device", || app.player.cast_name().is_some()).await;
+        assert!(w.window.visible_dialog().is_none());
+        let lost = Rc::new(Cell::new(false));
+        let l = lost.clone();
+        app.events.connect(move |e| {
+            l.set(l.get() || matches!(e, Event::PlaybackError(t) if t.contains("Lost the connection")))
+        });
+        let pid = told("started").unwrap()["pid"].to_string();
+        std::process::Command::new("kill").arg(pid).status().unwrap();
+        until("the message", || lost.get()).await;
+        assert!(app.player.cast_name().is_none() && !app.player.playing());
+        // and once more: quitting ends it
+        play_on(&app, &w, "Bedroom TV").await;
+        until("the device", || app.player.cast_name().is_some()).await;
+        std::fs::remove_file(folder.join("owntone/fake.log")).unwrap();
+    });
+    assert!(last("ended").is_some(), "OwnTone runs on");
+}
+
+fn device_that_cannot_reach_us() {
+    scanned();
+    with_app(&[], |app, w| async move {
+        devices("/set?device=dlna&deaf=1");
+        app.play_book(&find(&app.db, "Quiet Orbit"), Some(30.0), true);
+        play_on(&app, &w, "Kitchen &lt;Speaker&gt;").await;
+        until("the device", || app.player.cast_name().is_some()).await;
+        let told = || labels(&w.window).into_iter().find(|l| l.contains("reach this computer"));
+        until("the advice", || told().is_some()).await;
+        let text = told().unwrap();
+        assert!(text.contains("8765"), "{text}");
+        if text.contains("your firewall") {
+            gtk::prelude::ActionGroupExt::activate_action(&app.gtk, "copy-firewall-fix", None);
+            let rule = w.window.clipboard().read_text_future().await.unwrap().unwrap();
+            assert!(rule.starts_with("sudo ") && rule.contains("8765"), "{rule}");
+        }
+        devices("/set?device=dlna&deaf=0&state=idle");
     });
 }

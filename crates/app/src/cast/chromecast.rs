@@ -17,6 +17,8 @@ use std::time::Duration;
 const RECEIVER: &str = "receiver-0";
 
 pub struct Chromecast {
+    host: String,
+    port: u16,
     device: CastDevice<'static>,
     app: Option<Application>,
     /// Number of what is playing there.
@@ -29,15 +31,21 @@ pub struct Chromecast {
 
 impl Chromecast {
     pub fn new(host: &str, port: u16) -> Result<Self> {
+        let device = Self::connect(host, port)?;
+        let host = host.to_string();
+        let me = Self { host, port, device, app: None, media: None, playing: false, before: None, sent: 1.0 };
+        me.stay_connected()?;
+        Ok(me)
+    }
+
+    fn connect(host: &str, port: u16) -> Result<CastDevice<'static>> {
         // the crate would wait for minutes for a device that isn't there
         let address = (host, port).to_socket_addrs()?.next().ok_or("no address")?;
         TcpStream::connect_timeout(&address, Duration::from_secs(6))?;
         // these devices have certificates of their own making; all apps accept them
         let device = CastDevice::connect_without_host_verification(host.to_string(), port)?;
         device.connection.connect(RECEIVER)?;
-        let me = Self { device, app: None, media: None, playing: false, before: None, sent: 1.0 };
-        me.stay_connected()?;
-        Ok(me)
+        Ok(device)
     }
 
     /// Ask for a sign of life and read everything up to the answer, answering the device's own questions.
@@ -119,6 +127,18 @@ impl Remote for Chromecast {
     fn seek(&mut self, to: f64) -> Result<()> {
         let then = if self.playing { ResumeState::PlaybackStart } else { ResumeState::PlaybackPause };
         self.with_media(|d, app, m| d.media.seek(app, m, Some(to as f32), Some(then)))
+    }
+
+    fn mend(&mut self) -> Result<()> {
+        if self.stay_connected().is_ok() {
+            return Err("the connection is fine".into());
+        }
+        self.device = Self::connect(&self.host, self.port)?;
+        if let Some(app) = self.still_there()? {
+            self.device.connection.connect(app.transport_id)?;
+        }
+        log::info!("connected to the Chromecast again");
+        Ok(())
     }
 
     fn stop(&mut self) -> Result<()> {

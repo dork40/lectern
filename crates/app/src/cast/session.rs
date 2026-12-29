@@ -50,6 +50,8 @@ pub struct Loaded {
     pub content_type: &'static str,
     /// Where the device has to begin, in seconds.
     pub start: f64,
+    /// How long that plays there.
+    pub length: f64,
     pub title: String,
     pub author: String,
     pub album: String,
@@ -71,6 +73,10 @@ pub trait Remote {
     /// Only for devices that play the files themselves.
     fn seek(&mut self, _: f64) -> Result<()> {
         Err("this device can't seek".into())
+    }
+    /// The connection may be broken: make a new one. An error if that's impossible or useless.
+    fn mend(&mut self) -> Result<()> {
+        Err("it has no lasting connection".into())
     }
     /// 1.0 is the volume it had.
     fn fade(&mut self, _: f64) -> Result<()> {
@@ -148,7 +154,7 @@ impl Clock {
         let mut status = None;
         match state {
             State::Playing => self.played = true,
-            State::Idle if self.played => {
+            State::Idle if self.played || a.finished && !self.gone => {
                 self.state = State::Paused;
                 if a.finished || self.position() >= self.length - 3.0 {
                     status = Some(Status::Finished);
@@ -303,6 +309,7 @@ impl Session {
             url,
             content_type: if as_file { content_type(&track.path) } else { "audio/mpeg" },
             start: if as_file { local } else { 0.0 },
+            length: if as_file { track.duration } else { (track.duration - local) / rate },
             title: if track.title.is_empty() { book.title.clone() } else { track.title.clone() },
             author: book.author.clone(),
             album: book.title.clone(),
@@ -446,25 +453,22 @@ fn run(
             if shared.closing.load(Relaxed) {
                 break;
             }
-            let done = match order {
-                Order::Load(what, r) => {
-                    (round, loaded) = (r, true);
-                    device.load(&what, &shared.closing)
-                }
-                Order::Seek(to, r) => {
-                    round = r;
-                    device.seek(to)
-                }
-                Order::Play(r) => {
-                    round = r;
-                    device.play()
-                }
-                Order::Pause(r) => {
-                    round = r;
-                    device.pause()
-                }
-                Order::Fade(level) => device.fade(level),
+            match &order {
+                Order::Load(_, r) => (round, loaded) = (*r, true),
+                Order::Seek(_, r) | Order::Play(r) | Order::Pause(r) => round = *r,
+                Order::Fade(_) => {}
+            }
+            let give = |device: &mut dyn Remote| match &order {
+                Order::Load(what, _) => device.load(what, &shared.closing),
+                Order::Seek(to, _) => device.seek(*to),
+                Order::Play(_) => device.play(),
+                Order::Pause(_) => device.pause(),
+                Order::Fade(level) => device.fade(*level),
             };
+            let mut done = give(&mut device);
+            if done.as_ref().is_err_and(|e| !e.is::<Fatal>()) && device.mend().is_ok() {
+                done = give(&mut device);
+            }
             if let Err(e) = done {
                 log::warn!("{name}: {e}");
                 if let Some(Fatal(text)) = e.downcast_ref() {
@@ -489,6 +493,7 @@ fn run(
             }
             Err(e) => {
                 log::debug!("{name} doesn't answer: {e}");
+                let _ = device.mend();
                 if let Some(Fatal(text)) = e.downcast_ref() {
                     let _ = tell.send_blocking(Status::Failed(text.clone()));
                     loaded = false;
@@ -558,7 +563,7 @@ mod tests {
         let load = |url: &str| {
             let (title, author, album) = Default::default();
             let (url, content_type, cover, autoplay) = (url.to_string(), "", None, false);
-            Loaded { url, content_type, start: 0.0, title, author, album, cover, autoplay }
+            Loaded { url, content_type, start: 0.0, length: 9.0, title, author, album, cover, autoplay }
         };
         let left = needed(vec![
             Order::Load(load("a"), 1),

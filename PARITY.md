@@ -42,7 +42,7 @@ Android does.
 | F7 | `$XDG_CACHE_HOME/lectern/covers/<sha1>-<time>.jpg\|png\|webp` chosen and downloaded covers | covers.py save_to_cache | done | `missing_covers_are_fetched`, `a_chosen_cover_replaces_the_one_before`, `details_and_cover` |
 | F8 | `$XDG_CACHE_HOME/lectern/thumbs/<sha1>.png` | ui/cover.py _thumbnail | partial | same names and format in the code; not compared by a test |
 | F9 | `$XDG_STATE_HOME/lectern/jumps.log` | jumps.py write_log | done | `log_stays_small` |
-| F10 | `$XDG_DATA_HOME/lectern/airplay-pairings.json`, `owntone/` | airplay.py | missing | |
+| F10 | `$XDG_DATA_HOME/lectern/airplay-pairings.json`, `owntone/` | airplay.py | done | `compare_pairings.py`: both versions pair, read each other's file and give OwnTone the same settings; `pairings_keep_what_they_dont_know` |
 | F11 | Going back to Python after using Rust, and the other way round: nothing lost | new, asked for by dorki | done | `compare.py database`, `compare.py settings`: a scan by either version after the other finds nothing to do |
 
 ## Settings (key in the database, default)
@@ -138,7 +138,7 @@ Android does.
 | W2 | Search, filter, sort, group | ui/library.py | done | `search_filter_and_views`, `sorting`, `groups_in_series_order` |
 | W3 | Menu on a book tile (right click) | ui/library.py | partial | complete; not opened by a test yet |
 | W4 | Book page: cover, details, progress, chapters, bookmarks, menu | ui/detail.py | done | `book_page_and_menu_actions`, `compare_look.sh`, `find_cover_and_embed_it` |
-| W5 | Now Playing: blurred cover, slider, times, chapter, skip and fine skip, lists of chapters and bookmarks | ui/nowplaying.py | partial | the Play On button is missing; the rest: `compare_look.sh` |
+| W5 | Now Playing: blurred cover, slider, times, chapter, skip and fine skip, lists of chapters and bookmarks | ui/nowplaying.py | done | `compare_look.sh`, `plays_on_a_chromecast` for Play On |
 | W6 | Mini player | ui/nowplaying.py MiniPlayer | done | `compare_look.sh`, `settings_from_the_dialogs` |
 | W7 | Speed button with presets and skip silence | ui/widgets.py SpeedButton | partial | there; its list isn't used by a test |
 | W8 | Audio button with all effects | ui/widgets.py AudioButton | partial | there; its list isn't used by a test |
@@ -169,12 +169,12 @@ Android does.
 
 | | What | Python | Rust | Proof, or what is missing |
 |---|---|---|---|---|
-| C1 | Media server on port 8765: random addresses, byte ranges, converted stream | cast.py MediaServer | missing | |
-| C2 | Chromecast | cast.py CastSession | missing | |
-| C3 | Roku (app channel and limited mode) | renderers.py RokuSession | missing | |
-| C4 | DLNA / UPnP | renderers.py DlnaSession | missing | |
-| C5 | AirPlay through OwnTone, pairing with a code | airplay.py | missing | |
-| C6 | Finding devices, Play On menu, firewall help | cast.py CastManager, ui/widgets.py CastButton | missing | |
+| C1 | Media server on port 8765: random addresses, byte ranges, converted stream | cast.py MediaServer | done | `only_what_is_offered_and_only_while_it_is`, `ranges`; `plays_on_a_roku` measures the converted stream |
+| C2 | Chromecast | cast.py CastSession | done | against a stand-in: `plays_on_a_chromecast`, `chromecast_goes_through_the_files`; not tried on a real one. Another speed than 1.0× comes as a converted stream (rust_cast can't set it) |
+| C3 | Roku (app channel and limited mode) | renderers.py RokuSession | done | against a stand-in: `plays_on_a_roku`, `plays_on_a_limited_roku`; not tried on a real one |
+| C4 | DLNA / UPnP | renderers.py DlnaSession | done | against a stand-in: `plays_on_dlna`; not tried on a real one |
+| C5 | AirPlay through OwnTone, pairing with a code | airplay.py | done | against stand-ins for the TV and OwnTone: `plays_over_airplay`, `compare_pairings.py` (also with pyatv's simulated TV); not tried with a real OwnTone and TV |
+| C6 | Finding devices, Play On menu, firewall help | cast.py CastManager, ui/widgets.py CastButton | done | `plays_on_dlna`, `plays_on_a_chromecast` find the stand-ins by mDNS and SSDP; `device_that_cannot_reach_us`, `a_rule_for_this_network_only` |
 
 ## Measured
 

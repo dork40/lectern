@@ -39,18 +39,23 @@ jobs:
   window:
     # needs libadwaita 1.8, as the Python version does for its shortcuts window
     runs-on: ubuntu-24.04
-    container: archlinux:latest
+    # the tests make themselves a private network
+    container:
+      image: archlinux:latest
+      options: --privileged
     env:
       CARGO_TERM_COLOR: never
     steps:
       - name: System deps
         run: |
           pacman -Syu --noconfirm --needed base-devel git rust gtk4 libadwaita gst-plugins-base gst-plugins-good \
-            gst-plugins-bad gst-libav swh-plugins xorg-server-xvfb xorg-xauth ffmpeg python dbus ttf-dejavu \
-            adwaita-icon-theme
+            gst-plugins-bad gst-libav swh-plugins xorg-server-xvfb xorg-xauth ffmpeg python python-cryptography openssl iproute2 dbus \
+            ttf-dejavu adwaita-icon-theme
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
       - name: Window tests
         run: tests/rust/run_window_tests.sh
+      - name: AirPlay pairings from both versions
+        run: cargo build -p lectern-core && tests/rust/compare_pairings.py

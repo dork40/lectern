@@ -17,6 +17,8 @@ pub struct Roku {
     /// The channel that plays.
     app: u32,
     clock: (State, f64, Instant),
+    /// Seconds the stream lasts.
+    length: f64,
 }
 
 /// Between fetching the stream and hearing it.
@@ -29,7 +31,14 @@ impl Roku {
             Err(Error::Status(403)) => true,
             Err(e) => return Err(e.into()),
         };
-        Ok(Self { host, server, limited, app: roku::MEDIA_ASSISTANT, clock: (State::Idle, 0.0, Instant::now()) })
+        Ok(Self {
+            host,
+            server,
+            limited,
+            app: roku::MEDIA_ASSISTANT,
+            clock: (State::Idle, 0.0, Instant::now()),
+            length: 0.0,
+        })
     }
 
     fn seconds(&self) -> f64 {
@@ -61,7 +70,7 @@ fn sleep_until(end: Instant, closing: &AtomicBool, mut done: impl FnMut() -> boo
 
 impl Remote for Roku {
     fn load(&mut self, w: &Loaded, closing: &AtomicBool) -> Result<()> {
-        self.clock = (State::Buffering, 0.0, Instant::now());
+        (self.clock, self.length) = ((State::Buffering, 0.0, Instant::now()), w.length);
         let app = roku::launch(&self.host, &w.url, &w.title, &w.author, &w.album, w.cover.as_deref())?;
         self.app = app.ok_or_else(|| Fatal(roku::NO_RECEIVER.into()))?;
         let end = Instant::now() + Duration::from_secs(15);
@@ -103,6 +112,10 @@ impl Remote for Roku {
                 return Ok(Answer::new(State::Buffering, None));
             }
             let there = roku::app_on_screen(&self.host, self.app)?;
+            if there && Instant::now() < self.clock.2 {
+                return Ok(Answer::new(State::Buffering, None)); // fetched, but not heard yet
+            }
+            let there = there && self.seconds() < self.length;
             return Ok(Answer::new(if there { self.clock.0 } else { State::Idle }, Some(self.seconds())));
         }
         let (state, position) = roku::parse_player(&roku::get(&self.host, "/query/media-player")?);

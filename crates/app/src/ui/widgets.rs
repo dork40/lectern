@@ -2,11 +2,12 @@
 use crate::app::Lectern;
 use crate::events::Event;
 use adw::prelude::*;
-use gtk::gdk;
+use gtk::{gdk, glib};
+use lectern_core::cast::Device;
 use lectern_core::effects::{EQ_LABELS, EffectSettings, PITCH_RANGE, TONE_RANGE};
 use lectern_core::sleeptimer::Mode;
 use lectern_core::text::format_time;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// Shown, and not in a minimized or covered window (Wayland keeps those mapped).
@@ -518,6 +519,118 @@ impl Effects {
         self.app.set_effects(&s, self.per_book.is_active());
         self.show(&s);
     }
+}
+
+// ----------------------------------------------------------- other devices
+fn device_row(title: &str, subtitle: &str, icon: &str) -> adw::ActionRow {
+    let row = adw::ActionRow::builder().title(glib::markup_escape_text(title)).activatable(true).build();
+    if !subtitle.is_empty() {
+        row.set_subtitle(&glib::markup_escape_text(subtitle));
+    }
+    row.add_prefix(&gtk::Image::from_icon_name(icon));
+    row
+}
+
+/// "Play On": this computer, a Chromecast, a TV or a speaker.
+pub fn cast_button(app: &Rc<Lectern>) -> gtk::MenuButton {
+    let button = gtk::MenuButton::builder().icon_name("lectern-cast-symbolic").tooltip_text("Play On…");
+    let button = button.valign(gtk::Align::Center).build();
+    let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).width_request(330);
+    let content = content.margin_top(10).margin_bottom(10).margin_start(10).margin_end(10).build();
+    let heading = label(&["heading"]);
+    heading.set_label("Play On");
+    heading.set_margin_start(6);
+    content.append(&heading);
+    let list = boxed_list();
+    content.append(&list);
+    let note = label(&["caption", "dim-label"]);
+    note.set_wrap(true);
+    note.set_max_width_chars(40);
+    note.set_margin_start(6);
+    note.set_margin_end(6);
+    content.append(&note);
+    let popover = gtk::Popover::builder().child(&content).build();
+    button.set_popover(Some(&popover));
+
+    // what the rows stand for; the first one is this computer
+    let shown: Rc<RefCell<Vec<Device>>> = Rc::default();
+    let (a, l, s) = (app.clone(), list.clone(), shown.clone());
+    let fill = Rc::new(move || {
+        l.remove_all();
+        let current = a.player.cast_name();
+        let connecting = a.cast.connecting();
+        let add = |row: &adw::ActionRow, active: bool, busy: bool| {
+            row.set_activatable(!active && !busy);
+            if busy {
+                row.add_suffix(&adw::Spinner::new());
+            } else if active {
+                let mark = gtk::Image::from_icon_name("lectern-finished-symbolic");
+                mark.add_css_class("accent");
+                row.add_suffix(&mark);
+            }
+            l.append(row);
+        };
+        add(&device_row("This Computer", "", "lectern-speakers-symbolic"), current.is_none(), false);
+        let devices = a.cast.devices();
+        for d in &devices {
+            let is = |name: &Option<String>| name.as_ref() == Some(&d.name);
+            add(&device_row(&d.name, &d.subtitle, d.icon()), is(&current), is(&connecting));
+        }
+        let looking = a.cast.scanning();
+        if looking || devices.is_empty() {
+            let text = if looking { "Looking for TVs and speakers…" } else { "No TVs or speakers found" };
+            let row = adw::ActionRow::builder().title(text).activatable(false).sensitive(false).build();
+            if looking {
+                row.add_suffix(&adw::Spinner::new());
+            }
+            l.append(&row);
+        }
+        s.replace(devices);
+        note.set_label(if current.is_some() && !a.player.cast_supports_effects() {
+            "Audio boost and effects don't apply on Chromecast."
+        } else {
+            "Chromecast, Google TV, Roku TVs and DLNA/UPnP devices (smart TVs, Sonos, Kodi) are supported."
+        });
+    });
+    fill();
+    let (a, f) = (app.clone(), fill.clone());
+    popover.connect_show(move |_| {
+        a.cast.discover();
+        f();
+    });
+    let (a, p) = (app.clone(), popover.clone());
+    list.connect_row_activated(move |_, row| {
+        if row.index() == 0 {
+            a.player.stop_casting();
+            p.popdown();
+            return;
+        }
+        let device = shown.borrow().get(row.index() as usize - 1).cloned();
+        if let Some(d) = device {
+            a.cast_to(d);
+        }
+    });
+    let (a, b) = (app.clone(), button.clone());
+    let was_connecting = Cell::new(false);
+    app.events.connect(move |e| match e {
+        Event::Casting => {
+            if a.player.cast_name().is_some() {
+                b.add_css_class("accent");
+            } else {
+                b.remove_css_class("accent");
+            }
+            fill();
+        }
+        Event::Devices => {
+            fill();
+            let connecting = a.cast.connecting().is_some();
+            if was_connecting.replace(connecting) && !connecting {
+                popover.popdown();
+            }
+        }
+        _ => {}
+    });
+    button
 }
 
 #[cfg(test)]

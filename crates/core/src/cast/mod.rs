@@ -59,6 +59,26 @@ pub fn local_ip_for(host: &str) -> std::io::Result<IpAddr> {
     Ok(s.local_addr()?.ip())
 }
 
+/// A command that lets devices of the same network reach the media server, if a firewall probably keeps them out.
+pub fn firewall_hint(ip: IpAddr, port: u16) -> Option<String> {
+    let text = std::fs::read("/etc/ufw/ufw.conf").unwrap_or_default();
+    if String::from_utf8_lossy(&text).lines().any(|l| l.starts_with("ENABLED=yes")) {
+        return Some(ufw_rule(ip, port));
+    }
+    let path = std::env::var_os("PATH")?;
+    let firewalld = std::env::split_paths(&path).any(|d| d.join("firewall-cmd").is_file());
+    let rule = || format!("sudo firewall-cmd --permanent --add-port={port}/tcp && sudo firewall-cmd --reload");
+    firewalld.then(rule)
+}
+
+fn ufw_rule(ip: IpAddr, port: u16) -> String {
+    let net = match ip {
+        IpAddr::V4(a) => format!("{}/24", std::net::Ipv4Addr::from(u32::from(a) & 0xffff_ff00)),
+        IpAddr::V6(_) => "192.168.0.0/16".into(),
+    };
+    format!("sudo ufw allow from {net} to any port {port} proto tcp")
+}
+
 /// What can go wrong when talking to a device.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Error {
@@ -110,4 +130,15 @@ pub fn escape(text: &str) -> String {
         .replace('>', "&gt;")
         .replace('"', "&quot;")
         .replace('\'', "&#x27;")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rule_for_this_network_only() {
+        let rule = ufw_rule([10, 1, 2, 77].into(), PORT);
+        assert_eq!(rule, "sudo ufw allow from 10.1.2.0/24 to any port 8765 proto tcp");
+    }
 }

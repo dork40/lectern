@@ -1,4 +1,5 @@
 //! The app itself: brings library, player, timer and window together and keeps the listener's data.
+use crate::cast::Casting;
 use crate::events::{Event, Events};
 use crate::platform::{MediaKeys, ScreenControl, StayAwake};
 use crate::player::Player;
@@ -24,6 +25,7 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+mod casting;
 mod covers;
 
 type Error = Box<dyn std::error::Error>;
@@ -35,6 +37,9 @@ pub struct Lectern {
     pub dirs: Dirs,
     pub player: Rc<Player>,
     pub sleep: SleepTimer,
+    pub cast: Casting,
+    /// Command that opens the firewall, for "Copy Fix".
+    firewall_fix: RefCell<Option<String>>,
     pub screen: Rc<ScreenControl>,
     media_keys: OnceCell<MediaKeys>,
     awake: StayAwake,
@@ -76,6 +81,7 @@ impl Lectern {
             .map_err(|e| format!("The library file {} can't be used: {e}", dirs.db().display()))?;
         let events = Rc::new(Events::default());
         let player = Player::new(events.clone())?;
+        let cast = Casting::new(events.clone(), &dirs.data);
         let app = Rc::new_cyclic(|me: &Weak<Self>| Self {
             gtk: gtk.clone(),
             events,
@@ -84,6 +90,8 @@ impl Lectern {
             dirs,
             player,
             sleep: SleepTimer::new(me.clone()),
+            cast,
+            firewall_fix: RefCell::default(),
             screen: Rc::default(),
             media_keys: OnceCell::new(),
             awake: StayAwake::default(),
@@ -185,6 +193,7 @@ impl Lectern {
                 }
             }
             Event::SleepEndedByPause => self.toast("Sleep timer off"),
+            Event::Casting if self.player.cast_name().is_none() => self.toast("Playing on this computer"),
             Event::ScanFinished(stats) => self.on_scan_finished(stats),
             _ => {}
         }
@@ -228,6 +237,8 @@ impl Lectern {
                 a.with_window(|w| crate::ui::bookmarks::edit_note(&w.app, &w.window, id, ""));
             }
         });
+        add("stop-casting", &[], |a| a.player.stop_casting());
+        add("copy-firewall-fix", &[], |a| a.copy_firewall_fix());
         add("show-window", &[], |a| a.gtk.activate());
     }
 
@@ -302,7 +313,9 @@ impl Lectern {
             keys.close();
         }
         self.screen.restore_now();
-        self.player.shutdown();
+        let session = self.player.remote();
+        self.player.shutdown(); // stops the device before our media server goes away
+        self.cast.shutdown(session.as_deref());
         self.events.clear();
         self.window.take();
     }

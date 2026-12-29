@@ -1,6 +1,7 @@
 //! Plays books. A book is one timeline over one or more files; all places are seconds into the book. The speed, with
 //! natural pitch, is kept across seeks and files.
 use crate::audiofx::EffectsChain;
+use crate::cast::{Output, Session, State, Status};
 use crate::events::{Event, Events};
 use gst::prelude::*;
 use gtk::glib;
@@ -39,12 +40,26 @@ pub struct Player {
     tick: RefCell<Option<glib::SourceId>>,
     queue: Arc<Mutex<Queue>>,
     watch: RefCell<Option<gst::bus::BusWatchGuard>>,
+    /// Another device plays the book by itself; nothing is played here.
+    remote: RefCell<Option<Rc<Session>>>,
+    /// The sound made here goes to another device.
+    output: RefCell<Option<Rc<dyn Output>>>,
+    /// Where that device began to play; it lags behind.
+    anchor: Cell<f64>,
+    effects: RefCell<EffectSettings>,
 }
 
 type Error = Box<dyn std::error::Error>;
 
 fn uri(path: &str) -> String {
     glib::filename_to_uri(path, None).map(Into::into).unwrap_or_default()
+}
+
+/// None is the usual sound of this computer.
+fn own_sink() -> Result<Option<gst::Element>, glib::Error> {
+    // e.g. "fakesink sync=true" for tests
+    let Ok(sink) = std::env::var("LECTERN_AUDIO_SINK") else { return Ok(None) };
+    Ok(Some(gst::parse::bin_from_description(&sink, true)?.upcast()))
 }
 
 impl Player {
@@ -55,9 +70,7 @@ impl Player {
         if let Ok(none) = gst::ElementFactory::make("fakesink").build() {
             pipeline.set_property("video-sink", none);
         }
-        if let Ok(sink) = std::env::var("LECTERN_AUDIO_SINK") {
-            pipeline.set_property("audio-sink", gst::parse::bin_from_description(&sink, true)?);
-        }
+        pipeline.set_property("audio-sink", own_sink()?);
         let fx = EffectsChain::new(None)?;
         pipeline.set_property("audio-filter", &fx.bin);
         let queue = Arc::new(Mutex::new(Queue::default()));
@@ -89,6 +102,10 @@ impl Player {
             tick: RefCell::default(),
             queue,
             watch: RefCell::default(),
+            remote: RefCell::default(),
+            output: RefCell::default(),
+            anchor: Cell::new(0.0),
+            effects: RefCell::default(),
         });
         let weak = Rc::downgrade(&player);
         let bus = player.pipeline.bus().ok_or("no message bus")?;
@@ -99,6 +116,10 @@ impl Player {
             glib::ControlFlow::Continue
         })?));
         Ok(player)
+    }
+
+    pub fn events(&self) -> &Events {
+        &self.events
     }
 
     // ----------------------------------------------------------------- state
@@ -146,6 +167,13 @@ impl Player {
         if self.book.borrow().is_none() {
             return 0.0;
         }
+        if let Some(remote) = self.remote() {
+            if !self.at_end.get() {
+                let length = self.book.borrow().as_ref().map_or(0.0, |b| b.tracks[self.track.get()].duration);
+                self.last.set(self.offset() + remote.position().clamp(0.0, length));
+            }
+            return self.last.get();
+        }
         if let Some(p) = self.pending.get() {
             return self.offset() + p;
         }
@@ -154,6 +182,10 @@ impl Player {
         }
         if let Some(p) = self.pipeline.query_position::<gst::ClockTime>() {
             self.last.set(self.offset() + p.nseconds() as f64 / 1e9);
+        }
+        if let Some(o) = self.output().filter(|_| self.playing.get()) {
+            // heard there is what was made here a few seconds ago
+            return self.anchor.get().max(self.last.get() - o.latency() * self.rate.get());
         }
         self.last.get()
     }
@@ -178,13 +210,22 @@ impl Player {
         let (track, local) = book.locate(position);
         self.last.set(position);
         self.book.replace(Some(Rc::new(book)));
-        self.open_track(track, local);
+        self.anchor.set(position);
+        if self.remote().is_some() {
+            self.pending.set(None);
+            self.load_there(position);
+        } else {
+            self.open_track(track, local);
+        }
         self.events.emit(&Event::Book);
         self.update_tick();
         self.events.emit(&Event::State);
     }
 
     pub fn unload(&self) {
+        if let Some(r) = self.remote() {
+            r.pause();
+        }
         self.set_state(gst::State::Null);
         self.book.replace(None);
         self.playing.set(false);
@@ -202,8 +243,17 @@ impl Player {
         if self.at_end.get() {
             self.seek(0.0);
         }
+        let output = self.output();
+        if output.is_some() {
+            self.anchor.set(self.position());
+        }
         self.playing.set(true);
-        if self.failed.get() {
+        if let Some(o) = output {
+            o.on_play();
+        }
+        if let Some(r) = self.remote() {
+            r.play();
+        } else if self.failed.get() {
             // the file may be back, or in another place now
             self.open_track(self.track.get(), self.pending.get().unwrap_or(0.0));
         } else if self.pending.get().is_none() {
@@ -217,8 +267,19 @@ impl Player {
         if self.book.borrow().is_none() {
             return;
         }
+        let heard = self.playing.get().then(|| self.position());
         self.playing.set(false);
-        self.set_state(gst::State::Paused);
+        if let Some(r) = self.remote() {
+            r.pause();
+        } else {
+            self.set_state(gst::State::Paused);
+            if let Some(o) = self.output() {
+                o.on_pause();
+                if let Some(pos) = heard {
+                    self.seek(pos); // the sound on its way there is lost: back to what was heard last
+                }
+            }
+        }
         self.update_tick();
         self.events.emit(&Event::State);
         self.events.emit(&Event::Position(self.position()));
@@ -234,13 +295,23 @@ impl Player {
         self.at_end.set(false);
         let (track, local) = book.locate(pos);
         let queued = self.queue().queued.is_some();
-        if track != self.track.get() || queued {
+        if let Some(r) = self.remote() {
+            if track == self.track.get() {
+                r.seek(local);
+            } else {
+                self.load_there(pos);
+            }
+        } else if track != self.track.get() || queued {
             // with the next file handed over already, only opening again is exact
             self.open_track(track, local);
         } else if self.pending.get().is_some() {
             self.pending.set(Some(local));
         } else {
             self.do_seek(local);
+        }
+        if let Some(o) = self.output() {
+            o.on_seek();
+            self.anchor.set(pos);
         }
         self.last.set(pos);
         self.events.emit(&Event::Seeked(pos));
@@ -273,18 +344,188 @@ impl Player {
         }
         let pos = self.position();
         self.rate.set(rate);
-        if self.book.borrow().is_some() && self.pending.get().is_none() && !self.at_end.get() {
+        if let Some(r) = self.remote() {
+            r.set_rate(rate);
+        } else if self.book.borrow().is_some() && self.pending.get().is_none() && !self.at_end.get() {
             self.do_seek(pos - self.offset());
+            if let Some(o) = self.output() {
+                o.on_seek(); // the new speed is heard now, not after the sound on its way
+                self.anchor.set(pos);
+            }
         }
         self.events.emit(&Event::Rate);
     }
 
     pub fn set_effects(&self, s: &EffectSettings) {
+        self.effects.replace(s.clone());
         self.fx.apply(s);
+        if let Some(r) = self.remote() {
+            r.set_effects(s);
+        }
     }
 
     pub fn set_fade(&self, v: f64) {
         self.fx.set_fade(v);
+        if let Some(r) = self.remote() {
+            r.set_fade(v);
+        }
+        if let Some(o) = self.output() {
+            o.set_fade(v);
+        }
+    }
+
+    // --------------------------------------------------------- other devices
+    pub fn remote(&self) -> Option<Rc<Session>> {
+        self.remote.borrow().clone()
+    }
+
+    fn output(&self) -> Option<Rc<dyn Output>> {
+        self.output.borrow().clone()
+    }
+
+    /// Name of the device that plays, if it isn't this computer.
+    pub fn cast_name(&self) -> Option<String> {
+        let name = self.remote().map(|r| r.name.clone());
+        name.or_else(|| self.output().map(|o| o.name().to_string()))
+    }
+
+    pub fn cast_supports_effects(&self) -> bool {
+        self.remote().is_none_or(|r| r.supports_effects())
+    }
+
+    fn casting_changed(&self) {
+        self.update_tick();
+        self.events.emit(&Event::Casting);
+        self.events.emit(&Event::State);
+    }
+
+    /// The device goes on from here.
+    pub fn start_session(&self, session: Rc<Session>) {
+        let pos = self.position().min(self.duration() - 0.5).max(0.0);
+        self.leave();
+        self.pending.set(None);
+        *self.queue() = Queue::default();
+        self.remote.replace(Some(session.clone()));
+        if self.book.borrow().is_some() {
+            self.load_there(pos);
+        }
+        let (me, statuses) = (self.me.clone(), session.statuses.clone());
+        let session = Rc::downgrade(&session);
+        glib::spawn_future_local(async move {
+            while let Ok(status) = statuses.recv().await {
+                let (Some(me), Some(s)) = (me.upgrade(), session.upgrade()) else { break };
+                if !me.remote().is_some_and(|r| Rc::ptr_eq(&r, &s)) {
+                    break;
+                }
+                me.on_status(&s, status);
+            }
+        });
+        self.casting_changed();
+    }
+
+    /// Go on playing here, but let the sound come out there.
+    pub fn start_output(&self, output: Rc<dyn Output>) -> Result<(), glib::Error> {
+        let sink = output.sink()?;
+        let pos = self.position();
+        self.leave();
+        self.pipeline.set_property("audio-sink", sink);
+        self.output.replace(Some(output.clone()));
+        self.anchor.set(pos);
+        self.open_at(pos);
+        if self.playing.get() {
+            output.on_play();
+        }
+        if let Some(me) = self.me.upgrade() {
+            output.attach(&me);
+        }
+        self.casting_changed();
+        Ok(())
+    }
+
+    /// Back to this computer, at the same place.
+    pub fn stop_casting(&self) {
+        if self.remote().is_none() && self.output().is_none() {
+            return;
+        }
+        let pos = self.position();
+        self.leave();
+        self.open_at(pos);
+        self.casting_changed();
+    }
+
+    /// AirPlay broke down.
+    pub fn output_lost(&self, text: &str) {
+        self.stop_casting();
+        self.pause();
+        self.events.emit(&Event::PlaybackError(text.into()));
+    }
+
+    /// Whether AirPlay was in use, but its helper was ended for something else.
+    pub fn output_dead(&self) -> bool {
+        self.output().is_some_and(|o| !o.alive())
+    }
+
+    /// Stop everywhere. What comes next says where it goes on.
+    fn leave(&self) {
+        self.set_state(gst::State::Null);
+        if let Some(r) = self.remote.take() {
+            r.stop();
+        }
+        if let Some(o) = self.output.take() {
+            // the old way out has to be gone before it is closed
+            let sink = own_sink().unwrap_or_default();
+            self.pipeline.set_property("audio-sink", sink);
+            o.stop();
+        }
+    }
+
+    fn open_at(&self, pos: f64) {
+        self.pending.set(None);
+        if let Some(book) = self.book() {
+            self.last.set(pos);
+            if self.at_end.get() {
+                return self.open_track(book.tracks.len() - 1, book.tracks.last().map_or(0.0, |t| t.duration));
+            }
+            let (track, local) = book.locate(pos.min(book.duration - 0.5).max(0.0));
+            self.open_track(track, local);
+        }
+    }
+
+    fn load_there(&self, pos: f64) {
+        let (Some(book), Some(remote)) = (self.book(), self.remote()) else { return };
+        let (track, local) = book.locate(pos);
+        self.track.set(track);
+        self.at_end.set(false);
+        self.last.set(pos);
+        remote.load(&book, &book.tracks[track], local, self.playing.get(), self.rate.get(), &self.effects.borrow());
+    }
+
+    fn on_status(&self, session: &Session, status: Status) {
+        let playing = match status {
+            Status::Now(State::Playing) => true,
+            Status::Now(State::Paused) => false,
+            Status::Now(_) => return,
+            Status::Finished => {
+                let next = self.book().and_then(|b| b.tracks.get(self.track.get() + 1).map(|t| t.offset));
+                return match next {
+                    Some(start) => self.load_there(start),
+                    None => self.on_end(),
+                };
+            }
+            Status::Failed(text) => {
+                self.playing.set(false);
+                self.stop_casting();
+                self.events.emit(&Event::PlaybackError(text));
+                return;
+            }
+        };
+        // started or paused with the TV's own remote control
+        if playing != self.playing.get() && self.book.borrow().is_some() {
+            session.follow(playing);
+            self.playing.set(playing);
+            self.update_tick();
+            self.events.emit(&Event::State);
+        }
     }
 
     // ------------------------------------------------------------- internals
@@ -338,6 +579,9 @@ impl Player {
 
     fn on_message(&self, m: &gst::MessageRef) {
         use gst::MessageView;
+        if self.remote.borrow().is_some() {
+            return; // left over from playing here
+        }
         match m.view() {
             MessageView::Element(e) => {
                 if let Some(s) = e.structure().filter(|s| s.name() == "level") {
@@ -397,7 +641,9 @@ impl Player {
         self.playing.set(false);
         self.at_end.set(true);
         self.last.set(book.duration);
-        self.set_state(gst::State::Paused);
+        if self.remote().is_none() {
+            self.set_state(gst::State::Paused);
+        }
         self.update_tick();
         self.events.emit(&Event::State);
         self.events.emit(&Event::Position(book.duration));
@@ -435,6 +681,6 @@ impl Player {
         self.playing.set(false);
         self.update_tick();
         self.watch.take();
-        self.set_state(gst::State::Null);
+        self.leave();
     }
 }

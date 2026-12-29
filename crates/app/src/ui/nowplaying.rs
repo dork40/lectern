@@ -4,8 +4,8 @@ use crate::events::Event;
 use crate::ui::bookmarks::BookmarkList;
 use crate::ui::cover::{self, CoverImage};
 use crate::ui::widgets::{
-    SkipButton, TimerIndicator, audio_button, label, move_bar, on_screen, play_icon, set_icon, speed_button,
-    thin_bar, visible_step,
+    SkipButton, TimerIndicator, audio_button, cast_button, label, move_bar, on_screen, play_icon, set_icon,
+    speed_button, thin_bar, visible_step,
 };
 use adw::prelude::*;
 use adw::subclass::prelude::*;
@@ -141,6 +141,8 @@ pub struct NowPlaying {
     title: gtk::Label,
     author: gtk::Label,
     chapter_label: gtk::Label,
+    casting: gtk::Label,
+    audio: gtk::MenuButton,
     pub scale: gtk::Scale,
     pub elapsed: gtk::Label,
     remaining: gtk::Label,
@@ -178,6 +180,7 @@ impl NowPlaying {
         }
         let timer = TimerIndicator::new(app);
         header.pack_end(&timer.stack);
+        header.pack_end(&cast_button(app));
         toolbar.add_top_bar(&header);
 
         let outer = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(28);
@@ -195,6 +198,9 @@ impl NowPlaying {
         };
         let title = centered("np-title");
         let author = centered("np-author");
+        let casting = gtk::Label::builder().css_classes(["accent", "caption-heading"]).margin_top(6);
+        let casting = casting.visible(false).build();
+        body.append(&casting);
         let chapter_label = centered("np-chapter");
         chapter_label.set_margin_top(10);
         for l in [&title, &chapter_label] {
@@ -243,7 +249,8 @@ impl NowPlaying {
         fine.append(&skips[3].button);
         let extras = row(6, 14);
         extras.append(&speed_button(app));
-        extras.append(&audio_button(app));
+        let audio = audio_button(app);
+        extras.append(&audio);
         let menu = |icon: &str, tip: &str, popover: &gtk::Popover| {
             let b = gtk::MenuButton::builder().icon_name(icon).tooltip_text(tip).valign(gtk::Align::Center);
             b.popover(popover).build()
@@ -273,6 +280,8 @@ impl NowPlaying {
             title,
             author,
             chapter_label,
+            casting,
+            audio,
             scale,
             elapsed,
             remaining,
@@ -332,6 +341,7 @@ impl NowPlaying {
             Event::State => me.sync_state(),
             Event::Position(pos) => me.on_position(*pos),
             Event::Chapter => me.sync_chapter(),
+            Event::Casting => me.sync_casting(),
             Event::Rate => me.sync_position(me.app.player.position()),
             Event::Bookmarks(_) if me.bookmarks.0.is_visible() => me.fill_bookmarks(),
             _ => {}
@@ -364,6 +374,15 @@ impl NowPlaying {
         self.chapters_button.set_visible(several);
         self.sync_chapter();
         self.sync_state();
+    }
+
+    fn sync_casting(&self) {
+        let (name, effects) = (self.app.player.cast_name(), self.app.player.cast_supports_effects());
+        self.casting.set_visible(name.is_some());
+        self.casting.set_label(&name.map_or(String::new(), |n| format!("Playing on {n}")));
+        self.audio.set_sensitive(effects);
+        let tip = if effects { "Audio Boost & Effects" } else { "Audio effects aren't available on Chromecast" };
+        self.audio.set_tooltip_text(Some(tip));
     }
 
     fn sync_state(&self) {
@@ -543,7 +562,7 @@ impl MiniPlayer {
         me.root.connect_map(move |_| m.sync_position(m.app.player.position(), true));
         let m = me.clone();
         app.events.connect(move |e| match e {
-            Event::Book | Event::Chapter => m.sync(),
+            Event::Book | Event::Chapter | Event::Casting => m.sync(),
             Event::State => m.sync_state(),
             Event::Position(pos) => m.sync_position(*pos, false),
             _ => {}
@@ -561,7 +580,11 @@ impl MiniPlayer {
         self.cover.set_book(&b);
         self.title.set_label(&b.title);
         let chapter = self.app.player.chapter().filter(|_| b.chapters.len() > 1);
-        self.subtitle.set_label(chapter.as_ref().map_or(&b.author, |c| &c.title));
+        let text = chapter.as_ref().map_or(&b.author, |c| &c.title);
+        match self.app.player.cast_name() {
+            Some(name) => self.subtitle.set_label(&format!("On {name} · {text}")),
+            None => self.subtitle.set_label(text),
+        }
         self.sync_state();
         self.sync_position(self.app.player.position(), true);
     }

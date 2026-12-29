@@ -27,6 +27,7 @@ lectern-core = { path = "../core" }
 log = { version = "0.4", features = ["std"] }
 pangocairo = "0.22"
 serde_json = "1"
+rust_cast = "0.21"
 sha1 = "0.11"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 

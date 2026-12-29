@@ -16,6 +16,9 @@ use std::path::Path;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
+/// Where AirPlay devices listen.
+pub const PORT: u16 = 7000;
+
 pub type Result<T> = std::result::Result<T, String>;
 
 const IDENTIFIER: u8 = 1;

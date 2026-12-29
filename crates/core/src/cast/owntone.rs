@@ -11,6 +11,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 const PORT: u16 = 3690;
@@ -42,6 +43,8 @@ pub struct OwnTone {
     base: PathBuf,
     pairings: PathBuf,
     process: Mutex<Option<Child>>,
+    /// Counts stops, so that whoever used an earlier run doesn't end a later one.
+    round: AtomicU64,
 }
 
 fn other(e: impl std::fmt::Display) -> Error {
@@ -51,7 +54,12 @@ fn other(e: impl std::fmt::Display) -> Error {
 impl OwnTone {
     /// `data`: Lectern's own data folder.
     pub fn new(data: &Path) -> Self {
-        Self { base: data.join("owntone"), pairings: data.join("airplay-pairings.json"), process: Mutex::default() }
+        Self {
+            base: data.join("owntone"),
+            pairings: data.join("airplay-pairings.json"),
+            process: Mutex::default(),
+            round: AtomicU64::new(0),
+        }
     }
 
     fn music(&self) -> PathBuf {
@@ -167,12 +175,29 @@ impl OwnTone {
         Err(other("OwnTone didn't start"))
     }
 
+    pub fn pairings(&self) -> &Path {
+        &self.pairings
+    }
+
+    pub fn round(&self) -> u64 {
+        self.round.load(Relaxed)
+    }
+
+    /// Stop it, unless that happened already and it runs for somebody else now.
+    pub fn stop_round(&self, round: u64) {
+        if self.round() == round {
+            self.stop();
+        }
+    }
+
     pub fn stop(&self) {
+        self.round.fetch_add(1, Relaxed);
         if self.running() {
             let _ = self.call("PUT", "/player/stop", None);
             let _ = self.call("PUT", "/outputs/set", Some(json!({"outputs": []})));
         }
-        let Some(mut p) = self.process().take() else { return };
+        let mut process = self.process(); // held until it is gone: who else stops it waits too
+        let Some(mut p) = process.take() else { return };
         if let Some(pid) = rustix::process::Pid::from_raw(p.id() as i32) {
             let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
         }

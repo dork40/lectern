@@ -14,6 +14,10 @@ pub enum Event {
     BookFinished,
     Rate,
     Seeked(f64),
+    /// Playing somewhere else, or here again.
+    Casting,
+    /// What the "Play On" menu shows is different now.
+    Devices,
     PlaybackError(String),
     /// Books came, went or changed.
     Library,

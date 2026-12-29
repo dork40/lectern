@@ -1,6 +1,7 @@
 //! Lectern's window and sound.
 pub mod app;
 mod audiofx;
+pub mod cast;
 pub mod events;
 mod logging;
 mod platform;

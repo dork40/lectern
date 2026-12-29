@@ -6,16 +6,18 @@ import logging
 import os
 import re
 import threading
+import unicodedata
 from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 from pathlib import Path
 
 from gi.repository import Gio, GLib, GObject
 
 from . import metadata
 from .const import AUDIO_EXTS, CACHE_DIR, COVER_CACHE
-from .db import REMOVED_ROOT, USER_COVER_SOURCES
+from .db import REMOVED_ROOT, USER_COVER_SOURCES, Database
 from .models import Chapter, Track
 from .util import natural_key
 
@@ -387,6 +389,65 @@ def _other_audio(old, new):
     return min(a, b) > 0 and abs(a - b) > 0.01 * max(a, b)
 
 
+# Words that say nothing about which book it is.
+_NO_NAME = set("""unknown untitled title album artist artists author authors various audio audiobook audiobooks book
+    books new file copy recording download track tracks chapter chapters part parts disc disk volume edition unabridged
+    abridged opening ending closing credits intro introduction prologue epilogue preface foreword kbps
+    unbekannt horbuch kapitel teil ungekurzt gekurzt chapitre partie piste inconnu capitulo parte desconocido""".split())
+
+
+def _name_words(text):
+    """The words that tell a title or name from others: no numbers, accents, short or general words."""
+    text = "".join(ch for ch in unicodedata.normalize("NFKD", text or "") if not unicodedata.combining(ch))
+    words = [w for w in re.findall(r"[^\W_]+", text.casefold()) if w not in _NO_NAME and not re.search(r"\d", w)]
+    return [w for w in words if len(w) > 3] or words
+
+
+def _shared(a, b):
+    """How many words of ``a`` are in ``b``, give or take a letter."""
+    return sum(any(SequenceMatcher(None, x, y).ratio() >= 0.8 for y in b) for x in a)
+
+
+def _may_be_same_name(a, b):
+    """For two lists of _name_words: True unless they clearly name two things."""
+    one, two = "".join(a), "".join(b)
+    if one in two or two in one or bool(re.search("[a-z]", one)) != bool(re.search("[a-z]", two)):
+        return True         # part of the other, or written in other letters
+    a, b = sorted((a, b), key=len)
+    return _shared(a, b) > len(a) / 2
+
+
+def _another_book(old, new):
+    """True only if it is clear that a different book was saved over the files of ``old`` (its row): the
+    files say title and author, the title has nothing to do with the one before, and the length is another
+    one too. Everything else may be the same book with other tags, another edition or another format."""
+    a, b = old["duration"] or 0, new["duration"] or 0
+    if not _other_audio(old, new) or abs(a - b) <= 0.05 * max(a, b):
+        return False
+    own = json.loads(old["overrides"] or "{}")
+    if not _name_words(new["tagged"]["author"]) or not _name_words(own.get("author") or old["author"]):
+        return False
+    before = [w for w in map(_name_words, (old["title"], own.get("title"))) if w]
+    now = [w for w in map(_name_words, new["tagged"]["titles"]) if w]
+    if not before or not now or any(_may_be_same_name(x, y) for x in before for y in now):
+        return False
+    path, root = old["path"].split("::")[0], old["root"] or ""
+    if _title_words(old) is None and len(before[0]) < 2:
+        # called like the file: that may be anything, unless there were tags
+        guess = metadata.guess_from_path(path, root)
+        if all((old[k] or "") in ("", guess.get(k)) for k in ("author", "narrator", "series", "year")):
+            return False
+    names = os.path.relpath(path, root).split("/") if root and _inside(path, root) else [os.path.basename(path)]
+    # the file was called like the new title all along: the tags were wrong before
+    return not any(_shared(w, _name_words(name)) == len(w) for w in now for name in names)
+
+
+def _half_written(old, new):
+    """True if the files are probably still being replaced: unreadable, or only some of them are others."""
+    before = {(t["path"], t["duration"]) for t in json.loads(old["tracks"] or "[]")}
+    return not new["duration"] or 0 < sum((t.path, t.duration) in before for t in new["tracks"]) < len(new["tracks"])
+
+
 def cover_cache_path(book_path, ext=".jpg"):
     return str(COVER_CACHE / (hashlib.sha1(book_path.encode()).hexdigest() + ext))
 
@@ -410,6 +471,7 @@ def build_book(c: Candidate):
     else:
         title = tag("album")
         author = tag("albumartist", "artist")
+    tagged = {"titles": [title, tag("album")] if title else [], "author": author}
     title = title or guess.get("title") or Path(c.path).stem
     title, suffix_series, suffix_index = metadata.split_series_suffix(title)
     author = author or guess.get("author") or ""
@@ -456,6 +518,7 @@ def build_book(c: Candidate):
         "duration": offset, "tracks": tracks, "chapters": chapter_objs,
         "signature": c.signature,
         "fingerprint": fingerprint(c.files),
+        "tagged": tagged,       # what the files themselves say, for _another_book
     }
     data.update(_find_cover(c, infos))
     for i in infos:
@@ -532,6 +595,7 @@ def _build_ahead(candidates, threads=SCAN_THREADS):
 OPENED_ROOT = ""   # root of books opened from a file manager, outside the library folders
 OPENED_FROM = "opened_from"     # setting: {path: drive_of(path)} of these books
 SHRUNK = "shrunk"               # setting: {book id: fingerprint} from before some of its files went
+HALF_WRITTEN = "half_written"   # setting: {book id: [last played, its row]} from before its files were half replaced
 
 
 def candidate_for(path, roots):
@@ -580,7 +644,7 @@ def open_book(db, path):
     if book is None or not {t.path for t in book.tracks}.issuperset(c.files):
         book = next((b for b in books if {t.path for t in b.tracks}.issuperset(c.files)), book)
     if book:
-        return _instead_of_a_gone_one(db, book.id, roots)
+        return _instead_of_a_gone_one(db, _changed_since(db, book, c), roots)
     data = build_book(c)
     outside = not any(c.path.startswith(r.rstrip("/") + "/") for r in roots)
     if outside:
@@ -589,6 +653,34 @@ def open_book(db, path):
     if outside:
         db.update_setting(OPENED_FROM, {c.path: drive_of(c.path)})
     return _instead_of_a_gone_one(db, book_id, roots)
+
+
+def _changed_since(db, book, c):
+    """The id of what is in the place of a known book now: a new one if a different book was saved over it
+    and no scan has seen that yet. Books outside the library folders are read again here, no scan does it."""
+    row = db.row(book.id)
+    if book.path != c.path or row["signature"] == c.signature or any(
+            t.path not in c.files and _exists(t.path) is not False for t in book.tracks):
+        return book.id
+    data = build_book(c)
+    data["root"] = row["root"]
+    old = _as_it_was(db, row)
+    if _another_book(old, data):
+        log.info("another book was saved over book %s", book.id)
+        new_id = db.detach(old, data)
+        db.update_setting(HALF_WRITTEN, {}, drop={str(book.id)})
+        return new_id
+    if row["root"] == OPENED_ROOT and not _half_written(old, data):
+        db.upsert_book(data)
+    return book.id
+
+
+def _as_it_was(db, row):
+    """The row of a book, with what was in its place before the files were half replaced, if they were
+    and nobody has listened to it since."""
+    last_played, noted = (db.get_setting(HALF_WRITTEN) or {}).get(str(row["id"]), (None, {}))
+    return noted | {k: v for k, v in row.items() if k not in noted or k == "root"} \
+        if noted.get("path") == row["path"] and last_played == db.last_played(row["id"]) else row
 
 
 def _instead_of_a_gone_one(db, book_id, roots):
@@ -672,6 +764,10 @@ class Scanner(GObject.Object):
             self._part_swapped(gone, renamed, stats)
             self._settle_gone(gone, renamed, stats)
             self._forget_drives()
+            noted = self.db.get_setting(HALF_WRITTEN)
+            if noted:       # the id of a deleted book may be given to another one
+                left = self.db.fingerprints()
+                self.db.update_setting(HALF_WRITTEN, {}, drop={i for i in noted if int(i) not in left})
             save_album_cache(keep=self._seen)
         except Exception:  # noqa: BLE001
             log.exception("library scan failed")
@@ -774,7 +870,7 @@ class Scanner(GObject.Object):
                         fingerprints = self.db.fingerprints()
                     self._note_shrunk(before[0], fingerprints[before[0]][1], files[c.path], c.files)
                     if data["fingerprint"] != fingerprints[before[0]][1]:
-                        self._changed[before[0]] = (self.db.row(before[0]), data)
+                        self._changed[before[0]] = (self._note_half_written(before[0], data), data)
                 book_id = self.db.upsert_book(data)
                 if old:
                     stats["updated"] += 1
@@ -797,6 +893,17 @@ class Scanner(GObject.Object):
                 self.db.update_setting(SHRUNK, {str(book_id): fingerprint})
         elif str(book_id) in noted and not set(now) <= set(before):
             self.db.update_setting(SHRUNK, {}, drop={str(book_id)})
+
+    def _note_half_written(self, book_id, data):
+        """A scan may see files that are still being copied over the old ones. Keeps in mind which book
+        was there before. Returns the row of that one."""
+        old = _as_it_was(self.db, self.db.row(book_id))
+        if _half_written(old, data):
+            noted = {k: old[k] for k in (*Database.SCANNED, "cover_path", "cover_source")}
+            self.db.update_setting(HALF_WRITTEN, {str(book_id): [self.db.last_played(book_id), noted]})
+        else:
+            self.db.update_setting(HALF_WRITTEN, {}, drop={str(book_id)})
+        return old
 
     def _held(self, root, candidates, away):
         """{path: files} of the known books with files that are missing only because a folder in
@@ -839,6 +946,7 @@ class Scanner(GObject.Object):
         * the old audio turned up in a new place in this scan, and what is here now was another book in
           the library before, or has another title and length
         * or it has another title and length, and was a book that somebody listened to before
+        * or everything speaks for another book, see _another_book; the old audio may be nowhere then
 
         The old book is taken out of the place then; _settle_gone gives it the one its audio is in."""
         books = self.db.fingerprints()
@@ -868,6 +976,7 @@ class Scanner(GObject.Object):
             if not stay:
                 break
             swapped = [i for i in swapped if i not in stay]
+        swapped += [i for i in changed if i not in swapped and _another_book(*changed[i])]
         # all of them first, so that every place is free when _settle_gone looks for them
         for i in swapped:
             new_id = self.db.detach(*changed[i])

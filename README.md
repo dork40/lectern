@@ -58,10 +58,11 @@ Other ways:
 ## Windows
 
 > [!NOTE]
-> There is no Windows download yet. It comes with the next release; the steps below are for then.
+> Lectern on Linux is written in Rust since 1.0.0. The Windows version is still this Python one: same look, same
+> library file. It gets fixes, but new things come to the Rust version first.
 
-1. Download `Lectern-<version>-windows-x64.zip` from the
-   [latest release](https://github.com/dork40/lectern/releases/latest).
+1. Download `Lectern-<version>-windows-x64.zip` from the newest
+   [release](https://github.com/dork40/lectern/releases) that has one.
 2. Right-click it, choose *Extract All*, and put the `Lectern` folder where you like.
 3. Start `Lectern.exe` in it. Nothing else has to be installed.
 

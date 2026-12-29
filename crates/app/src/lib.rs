@@ -10,6 +10,9 @@ mod sleep;
 pub mod ui;
 mod watcher;
 
+/// Where they are, whatever the application ID is.
+pub const RESOURCES: &str = "/io/github/dork40/Lectern";
+
 /// The style sheet and icons are inside the program.
 pub fn load_resources() {
     if let Err(e) = gtk::gio::resources_register_include!("lectern.gresource") {

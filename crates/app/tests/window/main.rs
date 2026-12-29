@@ -2,7 +2,7 @@
 //! display, with its own D-Bus and folders and without sound.
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
-use lectern::app::{Lectern, application};
+use lectern::app::{Lectern, application, application_called};
 use lectern::events::Event;
 use lectern::ui::cover::CoverImage;
 use lectern::ui::window::MainWindow;
@@ -82,6 +82,8 @@ tests!(
     loaded_book_follows_its_files,
     progress_of_a_scan,
     reads_again_after_new_rules,
+    icons_are_found,
+    icons_are_found_in_the_preview,
 );
 
 fn main() {
@@ -261,8 +263,16 @@ fn with_app<F: Future<Output = ()> + 'static>(
     files: &[PathBuf],
     f: impl FnOnce(Rc<Lectern>, Rc<MainWindow>) -> F + 'static,
 ) {
+    with_app_called("io.github.dork40.Lectern", files, f);
+}
+
+fn with_app_called<F: Future<Output = ()> + 'static>(
+    id: &str,
+    files: &[PathBuf],
+    f: impl FnOnce(Rc<Lectern>, Rc<MainWindow>) -> F + 'static,
+) {
     lectern::load_resources();
-    let (gtk, state) = application();
+    let (gtk, state) = application_called(id);
     let done = Rc::new(Cell::new(false));
     let (d, g) = (done.clone(), gtk.clone());
     glib::spawn_future_local(async move {
@@ -726,6 +736,49 @@ fn another_book_over_the_loaded_one() {
         app.play_book(&now, None, true);
         until("the sound", || app.player.position() > 0.2).await;
     });
+}
+
+/// Every icon named in the source, Lectern's own from inside the program.
+fn icons(id: &str) {
+    fn names(folder: &std::path::Path, out: &mut std::collections::BTreeSet<String>) {
+        for e in std::fs::read_dir(folder).unwrap().flatten() {
+            if e.path().is_dir() {
+                names(&e.path(), out);
+            } else {
+                let text = std::fs::read_to_string(e.path()).unwrap();
+                out.extend(
+                    text.split('"').filter(|t| t.ends_with("-symbolic") && !t.contains(' ')).map(str::to_string),
+                );
+            }
+        }
+    }
+    let mut all = Default::default();
+    names(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src"), &mut all);
+    let inside = format!("{}/icons/scalable/actions", lectern::RESOURCES);
+    let own = |n: &String| n.starts_with("lectern-");
+    assert!(all.iter().filter(|n| own(n)).count() > 15 && all.contains("lectern-sort-symbolic"), "{all:?}");
+    scanned();
+    with_app_called(id, &[], move |_, w| async move {
+        let theme = gtk::IconTheme::for_display(&gtk::prelude::WidgetExt::display(&w.window));
+        for file in gio::resources_enumerate_children(&inside, gio::ResourceLookupFlags::NONE).unwrap() {
+            all.insert(file.trim_end_matches(".svg").to_string());
+        }
+        for name in &all {
+            assert!(theme.has_icon(name), "{name} is not found");
+            let flags = gtk::IconLookupFlags::empty();
+            let icon = theme.lookup_icon(name, &[], 16, 1, gtk::TextDirection::Ltr, flags);
+            let from = icon.file().map(|f| f.uri().to_string()).unwrap_or_default();
+            assert!(!own(name) || from.contains(&inside), "{name} comes from {from}");
+        }
+    });
+}
+
+fn icons_are_found() {
+    icons("io.github.dork40.Lectern");
+}
+
+fn icons_are_found_in_the_preview() {
+    icons("io.github.dork40.Lectern.Preview");
 }
 
 fn paint(path: &std::path::Path, color: u32) {

@@ -156,6 +156,7 @@ Android does.
 | W17 | Nothing is redrawn while hidden, or when nothing visible changed | ui/nowplaying.py on_screen, widgets.py move_bar | done | `nothing_is_drawn_when_nothing_changes` |
 | W18 | Themes recolour the window at once | themes.py | done | `settings_from_the_dialogs` |
 | W19 | A cover replaced by another one with the same name shows without a restart | app.py _look_at_covers, ui/cover.py | done | `replaced_cover_shows_everywhere` |
+| W20 | Lectern's own icons, whatever the icon theme lacks | app.py add_search_path | done | `icons_are_found`, `icons_are_found_in_the_preview` |
 
 ## Keyboard
 
@@ -210,6 +211,9 @@ The made-up files are short, so a first scan of real books takes longer in both.
 
 `tests/rust/compare_look.sh` takes six pictures in four window sizes with both versions. They are the same to the pixel,
 except for a few pixels of the blurred background of Now Playing that differ by 1 of 255.
+
+That was the normal build only. The preview has another application ID, so GTK looked for Lectern's own icons in another
+place and drew broken ones; no picture of the preview had been taken. Tests look every icon up for both IDs now.
 
 In round 1 Preferences at 380x700 was sometimes an empty page in these pictures, in both versions. That came from taking
 them: GTK's Broadway display draws a single frame as long as no browser is connected, and a dialog in a window this narrow

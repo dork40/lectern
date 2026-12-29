@@ -3,12 +3,13 @@
 Tracks map to chapters: Next/Previous jump chapters and Position/Length are
 relative to the current chapter, which is what media widgets display best.
 """
+import hashlib
 import logging
 import os
 
 from gi.repository import Gio, GLib
 
-from .const import APP_ID, APP_NAME, APP_SLUG
+from .const import APP_ID, APP_NAME, APP_SLUG, CACHE_DIR
 
 log = logging.getLogger(__name__)
 
@@ -62,6 +63,7 @@ ROOT_IFACE = "org.mpris.MediaPlayer2"
 PLAYER_IFACE = "org.mpris.MediaPlayer2.Player"
 OBJECT_PATH = "/org/mpris/MediaPlayer2"
 US = 1_000_000
+ART_LINKS = CACHE_DIR / "art"
 
 
 class MprisService:
@@ -70,6 +72,7 @@ class MprisService:
         self.player = player
         self._conn = None
         self._registrations = []
+        self._art = (None, None)      # (cover path, how often it was replaced), its address
         self._node = Gio.DBusNodeInfo.new_for_xml(XML)
         # test/dev instances get their own name so tooling never controls the user's real player
         suffix = f".test{os.getpid()}" if os.environ.get("LECTERN_NON_UNIQUE") or os.environ.get("LECTERN_SCREENSHOT") else ""
@@ -111,6 +114,33 @@ class MprisService:
             return "/org/mpris/MediaPlayer2/TrackList/NoTrack"
         return f"/app/lectern/Lectern/book{p.book.id or 0}/chapter{max(0, p.chapter_index)}"
 
+    def _art_url(self, path):
+        """Displays keep a picture by its address. A cover that was replaced by another one with the
+        same name gets a new address, a link to it."""
+        from .ui.cover import TEXTURES
+        key = (path, TEXTURES.version(path))
+        if self._art[0] != key:
+            shown = path
+            if key[1]:
+                try:
+                    shown = self._link(path)
+                except OSError as e:
+                    log.info("cannot link the replaced cover: %s", e)
+            self._art = (key, Gio.File.new_for_path(str(shown)).get_uri())
+        return self._art[1]
+
+    @staticmethod
+    def _link(path):
+        name = hashlib.sha1(path.encode(errors="surrogateescape")).hexdigest()
+        link = ART_LINKS / f"{name}-{os.stat(path).st_mtime_ns}{os.path.splitext(path)[1]}"
+        ART_LINKS.mkdir(parents=True, exist_ok=True)
+        for old in ART_LINKS.glob(f"{name}-*"):
+            if old != link:
+                old.unlink(missing_ok=True)
+        if not link.is_symlink():
+            link.symlink_to(path)
+        return link
+
     def _metadata(self):
         p = self.player
         if not p.book:
@@ -128,7 +158,7 @@ class MprisService:
             "xesam:genre": GLib.Variant("as", ["Audiobook"]),
         }
         if b.cover_path:
-            md["mpris:artUrl"] = GLib.Variant("s", Gio.File.new_for_path(b.cover_path).get_uri())
+            md["mpris:artUrl"] = GLib.Variant("s", self._art_url(b.cover_path))
         if len(b.chapters) > 1:
             md["xesam:trackNumber"] = GLib.Variant("i", p.chapter_index + 1)
         return md

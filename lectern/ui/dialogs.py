@@ -256,7 +256,7 @@ class CoverPickerDialog(Adw.Dialog):
 
         def work():
             data, mime = covers.fetch_image(result.full_urls)
-            return covers.save_to_cache(book.path, data, mime)
+            return covers.save_to_cache(book.id, book.path, data, mime)
 
         def done(path):
             TEXTURES.invalidate(path)
@@ -291,7 +291,7 @@ def choose_cover_file(app, book, parent, on_done=None):
             return
         data = Path(f.get_path()).read_bytes()
         mime = covers.sniff_mime(data) or "image/jpeg"
-        path = covers.save_to_cache(book.path, data, mime)
+        path = covers.save_to_cache(book.id, book.path, data, mime)
         app.set_cover(book.id, path, "user")
         if on_done:
             on_done()

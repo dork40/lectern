@@ -6,7 +6,7 @@ import logging
 import os
 import re
 import threading
-from collections import deque
+from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -356,6 +356,37 @@ def _same_ending(a, b):
     return n
 
 
+def _title_words(row):
+    """The words of a book's title, or None if it only comes from the name of the file or folder."""
+    path, title = row["path"].split("::")[0], row["title"] or ""
+    guess = metadata.split_series_suffix(metadata.guess_from_path(path, row["root"] or "").get("title") or "")[0]
+    if title in (guess, Path(path).stem, Path(path).name):
+        return None
+    return set(re.findall(r"\w+", title.casefold())) or None
+
+
+def _other_title(old, new):
+    """True if the titles in the files are those of two books, False if they may be the same one
+    ("Winter", "Winter (Unabridged)"), None if there is no telling."""
+    now = _title_words(new)
+    own = set(re.findall(r"\w+", (json.loads(old["overrides"] or "{}").get("title") or "").casefold()))
+    if now and own and (own <= now or now <= own):      # the listener had corrected it
+        return False
+    before = _title_words(old)
+    if not now or not before:
+        return None
+    return not (before <= now or now <= before)
+
+
+def _other_audio(old, new):
+    """True if the audio can't be the same with other tags or in another format."""
+    before = {(t["path"], t["duration"]) for t in json.loads(old["tracks"] or "[]")}
+    if any((t.path, t.duration) in before for t in new["tracks"]):
+        return False
+    a, b = old["duration"] or 0, new["duration"] or 0
+    return min(a, b) > 0 and abs(a - b) > 0.01 * max(a, b)
+
+
 def cover_cache_path(book_path, ext=".jpg"):
     return str(COVER_CACHE / (hashlib.sha1(book_path.encode()).hexdigest() + ext))
 
@@ -594,6 +625,7 @@ class Scanner(GObject.Object):
         self._again = False
         self._folder_ids = {}
         self._mounts = set()
+        self._changed = {}      # {book id: (its row from before, what is there now)}, other audio in its place
 
     @property
     def running(self):
@@ -625,6 +657,7 @@ class Scanner(GObject.Object):
             for stale in set(self.db.roots()) - set(roots) - {OPENED_ROOT}:
                 stats["removed"] += self.db.hide_books(stale)
             self._seen = set()
+            self._changed = {}
             ids = self.db.get_setting("folder_ids") or {}
             self._folder_ids = {r: i for r, i in ids.items() if r in roots}
             mounts = self.db.get_setting("mounts") or []
@@ -635,7 +668,9 @@ class Scanner(GObject.Object):
                 self.db.set_setting("mounts", sorted(self._mounts))
             if self._folder_ids != ids:
                 self.db.set_setting("folder_ids", self._folder_ids)
-            self._settle_gone(gone, self._renamed(roots), stats)
+            renamed = self._renamed(roots)
+            self._part_swapped(gone, renamed, stats)
+            self._settle_gone(gone, renamed, stats)
             self._forget_drives()
             save_album_cache(keep=self._seen)
         except Exception:  # noqa: BLE001
@@ -738,6 +773,8 @@ class Scanner(GObject.Object):
                         files = {**self.db.files(REMOVED_ROOT), **self.db.files(root)}
                         fingerprints = self.db.fingerprints()
                     self._note_shrunk(before[0], fingerprints[before[0]][1], files[c.path], c.files)
+                    if data["fingerprint"] != fingerprints[before[0]][1]:
+                        self._changed[before[0]] = (self.db.row(before[0]), data)
                 book_id = self.db.upsert_book(data)
                 if old:
                     stats["updated"] += 1
@@ -794,6 +831,48 @@ class Scanner(GObject.Object):
         there = [i for r, i in self._folder_ids.items() if i and i[1] and os.path.isdir(r)]
         return {book_id for r in roots if self._folder_ids.get(r) in there and not os.path.isdir(r)
                 for book_id, _ in self.db.known_books(r).values()}
+
+    def _part_swapped(self, gone, renamed, stats):
+        """Other audio in the place of a known book is mostly the same book: converted, tagged or cut
+        anew. It keeps everything then, and also when there is no telling. It is another book if
+
+        * the old audio turned up in a new place in this scan, and what is here now was another book in
+          the library before, or has another title and length
+        * or it has another title and length, and was a book that somebody listened to before
+
+        The old book is taken out of the place then; _settle_gone gives it the one its audio is in."""
+        books = self.db.fingerprints()
+        changed = {i: self._changed[i] for i in books if i in self._changed}    # last listened to first
+        if not changed:
+            return
+        untouched = {i for found in self.db.untouched().values() for i in found}
+        away = {i for i in {*gone, *renamed, *(i for i, _ in self.db.known_books(REMOVED_ROOT).values())}
+                if i in books and i not in changed}
+        added = [i for i in stats["added"] if i in untouched and i not in changed and i not in away]
+        was = {**{i: books[i][1] for i in away}, **{i: old["fingerprint"] for i, (old, _) in changed.items()}}
+        title = {i: _other_title(*pair) for i, pair in changed.items()}
+        other = {i: title[i] and _other_audio(*pair) for i, pair in changed.items()}
+        from_book = {i: {k for k, fp in was.items() if k != i and fp == new["fingerprint"]}
+                     for i, (_, new) in changed.items()}
+        swapped = [i for i in changed if other[i] or (from_book[i] and title[i] is not False)]
+        while True:
+            # one leaving may take the place from another
+            free = Counter(books[i][1] for i in (*added, *swapped))
+            free.subtract(was[i] for i in away)
+            stay = set()
+            for i in swapped:
+                if free[was[i]] > 0:
+                    free[was[i]] -= 1
+                elif not (other[i] and any(k not in untouched and (k in away or k in swapped) for k in from_book[i])):
+                    stay.add(i)
+            if not stay:
+                break
+            swapped = [i for i in swapped if i not in stay]
+        # all of them first, so that every place is free when _settle_gone looks for them
+        for i in swapped:
+            new_id = self.db.detach(*changed[i])
+            log.info("another book is in the place of book %s", i)
+            stats["added"] = [a for a in stats["added"] if a != i] + [new_id]
 
     def _settle_gone(self, gone, renamed, stats):
         """Books whose files are no longer where they were: moved, or not there any more. Decided after

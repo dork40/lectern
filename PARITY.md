@@ -40,7 +40,7 @@ Android does.
 | F5 | `$XDG_CACHE_HOME/lectern/albums.json`: album tags of loose files | scanner.py | done | `compare.py settings` (nothing to do after the other version), `a_failed_write_leaves_the_old_file` |
 | F6 | `$XDG_CACHE_HOME/lectern/covers/<sha1>.jpg\|png` covers from inside audio files | scanner.py _find_cover | done | `compare.py library` compares every image, `test_embedded_cover_comes_back` |
 | F7 | `$XDG_CACHE_HOME/lectern/covers/<sha1>-<time>.jpg\|png\|webp` chosen and downloaded covers | covers.py save_to_cache | done | `missing_covers_are_fetched`, `a_chosen_cover_replaces_the_one_before`, `details_and_cover` |
-| F8 | `$XDG_CACHE_HOME/lectern/thumbs/<sha1>.png` | ui/cover.py _thumbnail | partial | same names and format in the code; not compared by a test |
+| F8 | `$XDG_CACHE_HOME/lectern/thumbs/<sha1>.png` | ui/cover.py _thumbnail | done | `compare_thumbs.py`: same names and pixels, and Rust uses those Python made |
 | F9 | `$XDG_STATE_HOME/lectern/jumps.log` | jumps.py write_log | done | `log_stays_small` |
 | F10 | `$XDG_DATA_HOME/lectern/airplay-pairings.json`, `owntone/` | airplay.py | done | `compare_pairings.py`: both versions pair, read each other's file and give OwnTone the same settings; `pairings_keep_what_they_dont_know` |
 | F11 | Going back to Python after using Rust, and the other way round: nothing lost | new, asked for by dorki | done | `compare.py database`, `compare.py settings`: a scan by either version after the other finds nothing to do |
@@ -196,7 +196,11 @@ The made-up files are short, so a first scan of real books takes longer in both.
 
 ## Looks
 
-`tests/rust/compare_look.sh` takes six pictures in four window sizes with both versions. All are the same to the pixel
-except Now Playing (no Play On button yet) and at times Preferences at 380x700: in these test pictures the page is
-sometimes empty, in both versions (5 of 8 tries with Python, 4 of 8 with Rust). Whether this can happen on a real
-screen is not known yet.
+`tests/rust/compare_look.sh` takes six pictures in four window sizes with both versions. They are the same to the pixel,
+except for a few pixels of the blurred background of Now Playing that differ by 1 of 255.
+
+In round 1 Preferences at 380x700 was sometimes an empty page in these pictures, in both versions. That came from taking
+them: GTK's Broadway display draws a single frame as long as no browser is connected, and a dialog in a window this narrow
+is shown only with the second one. On an X server, where frames go on, the page was complete in 80 of 80 tries with a
+dialog of the same kind and in 8 of 8 with Lectern (4 with each version). Neither version had to be changed; the
+pictures are taken on an X server now (`LECTERN_ON_X=1 scripts/screenshots.sh`).

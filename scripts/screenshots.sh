@@ -2,6 +2,8 @@
 # Render README screenshots headlessly (GTK Broadway backend) from a synthetic
 # library in a throwaway XDG sandbox. Usage: scripts/screenshots.sh [out-dir]
 # LECTERN_BIN=path/of/the/program takes the pictures with the Rust version,
+# LECTERN_ON_X=1 on a private X server: without a browser Broadway draws one frame only, but dialogs in narrow windows
+# need a second one and may come out empty.
 # LECTERN_WINDOW=380x700 in a window of that size, LECTERN_LIBRARY_VIEW=list shows the library as a list.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -18,7 +20,19 @@ PY=${PYTHON:-python3}
 app=("$PY" -m lectern)
 [ -n "${LECTERN_BIN:-}" ] && app=("$LECTERN_BIN")
 
-gtk4-broadwayd :9 >/dev/null 2>&1 & broadway=$!
+if [ -n "${LECTERN_ON_X:-}" ]; then
+  n=70
+  while [ -e "/tmp/.X11-unix/X$n" ]; do n=$((n + 1)); done
+  export GDK_BACKEND=x11 DISPLAY=":$n" GSK_RENDERER=cairo
+  if command -v Xvfb >/dev/null; then
+    Xvfb "$DISPLAY" -screen 0 1700x1100x24 >/dev/null 2>&1 & broadway=$!
+  else
+    Xvnc "$DISPLAY" -geometry 1700x1100 -depth 24 -SecurityTypes None -localhost -rfbport "$((5900 + n))" >/dev/null 2>&1 & broadway=$!
+  fi
+  sleep 1.5
+else
+  gtk4-broadwayd :9 >/dev/null 2>&1 & broadway=$!
+fi
 scripts/make-sample-library.sh "$work/books" >/dev/null
 
 PYTHONPATH=. "$PY" - "$work/books" <<'PYEOF'

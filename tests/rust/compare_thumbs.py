@@ -5,10 +5,14 @@
 """
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 
-from gi.repository import GdkPixbuf
-from measure import SETUP, Bench
+import gi
+
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import GdkPixbuf  # noqa: E402
+from measure import SETUP, Bench  # noqa: E402
 
 
 def look(program, library, keep=None):
@@ -41,11 +45,14 @@ def main():
     b = look(rust, library)
     both = a.keys() & b.keys()
     wrong = [n for n in both if a[n][0] != b[n][0]]
-    print(f"{len(a)} from Python, {len(b)} from Rust, {len(both)} with the same name, {len(wrong)} of them look different")
+    # covers from inside audio files lie in the cache of each run, which has another path and so another name
+    rest = [Counter(v[0] for n, v in x.items() if n not in both) for x in (a, b)]
+    print(f"{len(a)} from Python, {len(b)} from Rust, {len(both)} with the same name, {len(wrong)} of them look different; "
+          f"others the same: {rest[0] == rest[1]}")
     c = look(rust, library, {n: d for n, (_, d, _) in a.items()})
     again = sum(not kept for n, (_, _, kept) in c.items() if n in a)
     print(f"{again} of Python's were made again by Rust")
-    return 0 if both and a.keys() == b.keys() and not wrong and not again else 1
+    return 0 if both and len(a) == len(b) and rest[0] == rest[1] and not wrong and not again else 1
 
 
 if __name__ == "__main__":

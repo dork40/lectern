@@ -117,8 +117,9 @@ fn list_popover(width: i32) -> (gtk::Popover, gtk::ScrolledWindow) {
 }
 
 fn round_button(icon: &str, tip: &str, css: &[&str]) -> gtk::Button {
-    let b = gtk::Button::builder().icon_name(icon).tooltip_text(tip).css_classes(css.to_vec());
-    b.valign(gtk::Align::Center).build()
+    let b = gtk::Button::builder().icon_name(icon).tooltip_text(tip).valign(gtk::Align::Center);
+    // even an empty list takes away the class GTK gives buttons with an icon
+    if css.is_empty() { b.build() } else { b.css_classes(css.to_vec()).build() }
 }
 
 #[derive(Clone, Copy, PartialEq)]

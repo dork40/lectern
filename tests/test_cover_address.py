@@ -24,8 +24,14 @@ def display(monkeypatch, tmp_path):
     """Asks a real MprisService over a private bus: (address now, addresses it announced)."""
     monkeypatch.setattr(mpris, "ART_LINKS", tmp_path / "art", raising=False)
     monkeypatch.setenv("LECTERN_NON_UNIQUE", "1")
+    # up() points the session bus to the private one, for the rest of the tests as well
+    before = os.environ.get("DBUS_SESSION_BUS_ADDRESS")
     bus = Gio.TestDBus.new(Gio.TestDBusFlags.NONE)
     bus.up()
+    if before is None:
+        os.environ.pop("DBUS_SESSION_BUS_ADDRESS", None)
+    else:
+        os.environ["DBUS_SESSION_BUS_ADDRESS"] = before
     flags = Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION
     ours, theirs = (Gio.DBusConnection.new_for_address_sync(bus.get_bus_address(), flags, None, None) for _ in "ab")
     monkeypatch.setattr(mpris.Gio, "bus_own_name", lambda *_: 0)
@@ -50,7 +56,7 @@ def display(monkeypatch, tmp_path):
     for c in (ours, theirs):
         c.set_exit_on_close(False)
         c.close_sync(None)
-    bus.down()
+    bus.stop()        # down() waits half a minute for connections of other tests
 
 
 def book(image):

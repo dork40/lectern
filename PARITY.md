@@ -9,6 +9,13 @@ version (0.10.0, main at ffd8b6c), taken from its code and tests.
 
 `scripts/parity.py` counts the rows and checks that every test named here exists.
 
+Not in the list yet, because it came to the Python version later: another book in the place of a known one. Two books that
+swap their names keep their own places (https://github.com/dork40/lectern/pull/33), and a different book saved over the
+file of an old one starts from the beginning, with the old place kept hidden
+(https://github.com/dork40/lectern/pull/37: `_another_book`, `_half_written`, `_changed_since` in scanner.py, `detach` in
+db.py, setting `half_written`; tests `test_another_book_in_its_place.py`, `test_overwritten_book.py`). The Rust version
+still goes by the path alone there.
+
 Not in the list: syncing with Smart AudioBook Player. The desktop app never had it, only Lectern for
 Android does.
 

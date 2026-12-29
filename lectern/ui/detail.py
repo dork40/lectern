@@ -125,12 +125,15 @@ class BookDetailPage(Adw.NavigationPage):
                 self._fill()
 
     def _on_library_changed(self, _app):
-        """After a scan: a chapters file may have been added, changed or removed."""
+        """After a scan: a chapters file or a cover may have been added, changed or removed."""
         fresh = self.app.db.get_book(self.book.id)
         # compared with the rows: the player may share self.book and have changed it already
         if fresh and fresh.chapters != [row.chapter for row in self._chapter_rows]:
             self.book = fresh
             self._fill()
+        elif fresh:
+            self.book.cover_path = fresh.cover_path
+            self.cover.set_book(fresh)
 
     def _fill(self):
         b = self.book

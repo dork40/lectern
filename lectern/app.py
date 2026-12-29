@@ -85,6 +85,7 @@ class Application(Adw.Application):
         self.player.connect("seeked", lambda p, _pos: None if p.playing else self.save_progress())
         self.player.connect("error", lambda _p, msg: self.toast(f"Playback error: {msg}"))
         self.scanner.connect("finished", self._on_scan_finished)
+        self.scanner.connect("finished", self._look_at_covers)
         self.watcher.connect("changed", lambda *_: self.scanner.scan())
         self.fetcher.connect("cover-found", self._on_cover_found)
         self.fetcher.connect("cover-missed", self._on_cover_missed)
@@ -365,6 +366,21 @@ class Application(Adw.Application):
         n = len(stats["added"])
         if n:
             self.toast(f"Added {n} book{'s' if n != 1 else ''} to your library")
+
+    def _look_at_covers(self, *_):
+        from .ui.cover import TEXTURES
+        run_in_thread(TEXTURES.replaced, callback=self._covers_replaced)
+
+    def _covers_replaced(self, paths):
+        """Cover images that were replaced by others with the same name."""
+        if not paths:
+            return
+        from .ui.cover import TEXTURES
+        for path in paths:
+            TEXTURES.invalidate(path)
+        if self.player.book and self.player.book.cover_path in paths:
+            self.player.emit("book-changed")
+        self.emit("library-changed")
 
     def _follow_files(self, fresh):
         playing = self.player.book

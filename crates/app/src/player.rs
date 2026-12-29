@@ -184,7 +184,12 @@ impl Player {
             return self.duration();
         }
         if let Some(p) = self.pipeline.query_position::<gst::ClockTime>() {
-            self.last.set(self.offset() + p.nseconds() as f64 / 1e9);
+            // The pipeline may still report the old position just after a seek; don't overwrite
+            // the target position that seek() set if the difference is large.
+            let queried = self.offset() + p.nseconds() as f64 / 1e9;
+            if (queried - self.last.get()).abs() < 2.0 {
+                self.last.set(queried);
+            }
         }
         if let Some(o) = self.output().filter(|_| self.playing.get()) {
             // heard there is what was made here a few seconds ago

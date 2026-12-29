@@ -767,7 +767,7 @@ pub fn application() -> (adw::Application, Rc<OnceCell<Rc<Lectern>>>) {
     if ["LECTERN_SCREENSHOT", "LECTERN_NON_UNIQUE"].iter().any(|v| std::env::var_os(v).is_some()) {
         flags |= gio::ApplicationFlags::NON_UNIQUE; // must not talk to a running Lectern
     }
-    let gtk = adw::Application::builder().application_id(APP_ID).flags(flags).build();
+    let gtk = adw::Application::builder().application_id(APP_ID).resource_base_path("/io/github/dork40/Lectern").flags(flags).build();
     let state: Rc<OnceCell<Rc<Lectern>>> = Rc::default();
     let start = {
         let state = state.clone();

@@ -65,3 +65,33 @@ pub fn set_up(state: &std::path::Path) {
         log::set_max_level(if debug { LevelFilter::Debug } else { LevelFilter::Info });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_file_at_one_megabyte() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lectern.log");
+        std::fs::write(&path, vec![b'x'; MAX_BYTES as usize - 200]).unwrap();
+        for n in 1..=3 {
+            std::fs::write(dir.path().join(format!("lectern.log.{n}")), format!("old {n}")).unwrap();
+        }
+        let mut logger = Logger { path: path.clone(), file: Mutex::new(None), debug: false };
+        logger.file = Mutex::new(logger.open());
+        let say = |text: &str| {
+            let mut r = Record::builder();
+            logger.log(&r.target("lectern::app").level(Level::Info).args(format_args!("{text}")).build());
+        };
+        say("fits");
+        assert!(std::fs::read_to_string(&path).unwrap().ends_with(" INFO    lectern.app: fits\n"));
+        say(&"long ".repeat(50));
+        say("after it");
+        let read = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap();
+        assert_eq!(read("lectern.log").lines().count(), 2);
+        assert!(read("lectern.log.1").ends_with("fits\n"));
+        assert_eq!((read("lectern.log.2"), read("lectern.log.3")), ("old 1".into(), "old 2".into()));
+        assert!(!dir.path().join("lectern.log.4").exists());
+    }
+}

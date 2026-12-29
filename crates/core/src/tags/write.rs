@@ -52,7 +52,9 @@ pub fn write(path: &str, change: &Change) -> Result<()> {
             Format::Mp3 => mp3(&mut src, &mut out, change)?,
             Format::Mp4 => mp4(&mut src, &mut out, change)?,
             Format::Flac => flac(&mut src, &mut out, change)?,
-            Format::OggVorbis | Format::OggOpus | Format::OggFlac => ogg(&mut src, &mut out, change, format)?,
+            Format::OggVorbis | Format::OggOpus | Format::OggFlac | Format::OggSpeex => {
+                ogg(&mut src, &mut out, change, format)?
+            }
             _ => return Err("this kind of file isn't supported".into()),
         }
         out.into_inner().map_err(|e| e.to_string())?.sync_all()?;
@@ -409,6 +411,7 @@ fn ogg_headers(src: &mut Source, format: Format) -> Result<(Vec<Vec<u8>>, u64, u
     let (mark, count): (&[u8], _) = match format {
         Format::OggOpus => (b"OpusHead", 2),
         Format::OggFlac => (b"\x7fFLAC", 2),
+        Format::OggSpeex => (b"Speex   ", 2),
         _ => (b"\x01vorbis", 3),
     };
     let head = starting_with(src, 0, mark, None)?;
@@ -459,6 +462,7 @@ fn ogg(src: &mut Source, out: &mut Out, change: &Change, format: Format) -> Resu
     let before = match format {
         Format::OggOpus => 8,
         Format::OggFlac => 4,
+        Format::OggSpeex => 0,
         _ => 7,
     };
     let packet = std::mem::take(&mut packets[1]);

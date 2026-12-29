@@ -1081,6 +1081,7 @@ dependencies = [
  "libadwaita",
  "log",
  "pangocairo",
+ "rusqlite",
  "rust_cast",
  "serde_json",
  "sha1",

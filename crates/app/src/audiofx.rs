@@ -377,7 +377,11 @@ mod tests {
 
     /// A sine of `volume` (0 to 1) for some seconds.
     fn tone(volume: f64, seconds: f64) -> Vec<f64> {
-        let step = 300.0 * std::f64::consts::TAU / RATE as f64;
+        tone_of(300.0, volume, seconds)
+    }
+
+    fn tone_of(pitch: f64, volume: f64, seconds: f64) -> Vec<f64> {
+        let step = pitch * std::f64::consts::TAU / RATE as f64;
         (0..(seconds * RATE as f64) as usize).map(|i| (i as f64 * step).sin() * volume).collect()
     }
 
@@ -479,5 +483,28 @@ mod tests {
         let off = loudness_db(&through(&sound, &bass, false, None));
         let on = loudness_db(&through(&sound, &EffectSettings { eq_on: true, ..bass }, false, None));
         assert!(on < off - 1.0, "{on} {off}");
+    }
+
+    /// The numbers are what the Python version makes of the same tones.
+    #[test]
+    fn effects_change_the_sound_as_in_the_python_version() {
+        let normal = EffectSettings::default;
+        let clarity = EffectSettings { voice_clarity: true, ..normal() };
+        let night = EffectSettings { night_mode: true, ..normal() };
+        let (treble, bass) = (EffectSettings { treble: 12, ..normal() }, EffectSettings { bass: -12, ..normal() });
+        for (name, settings, pitch, volume, wanted) in [
+            ("clarity", &clarity, 60.0, 0.1, -4.54),
+            ("clarity", &clarity, 300.0, 0.1, -0.16),
+            ("clarity", &clarity, 3000.0, 0.1, 3.72),
+            ("night", &night, 300.0, 0.02, 10.99),
+            ("night", &night, 300.0, 0.5, -3.9),
+            ("treble", &treble, 300.0, 0.05, 0.18),
+            ("treble", &treble, 10000.0, 0.05, 8.17),
+            ("bass", &bass, 60.0, 0.1, -16.45),
+        ] {
+            let sound = tone_of(pitch, volume, 3.0);
+            let change = loudness_db(&through(&sound, settings, false, None)) - loudness_db(&sound);
+            assert!((change - wanted).abs() < 0.1, "{name} at {pitch} Hz: {change:.2} dB, not {wanted}");
+        }
     }
 }

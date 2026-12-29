@@ -173,6 +173,8 @@ def main():
     (d / "Cut.ogg").write_bytes(data[:-3000])
     (d / "Two streams.ogg").write_bytes(data + (d / "Opus.opus").read_bytes())
     tone(d / "Speex or so.ogg", "-c:a", "flac", "-f", "ogg")
+    tone(d / "Really Speex.ogg", "-c:a", "libspeex", "-metadata", "title=Spoken", "-metadata", "artist=Sam", "-f", "ogg", rate=16000, ch=1)
+    tone(d / "Raw AAC.m4a", "-c:a", "aac", "-f", "adts")       # no tags and no length for either version
 
     # --- MP4
     marks = d / "marks"

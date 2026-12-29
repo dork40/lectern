@@ -152,6 +152,7 @@ fn read_as(src: &mut Source, format: Format) -> Result<Raw> {
         Format::OggOpus => ogg::read(src, true),
         Format::OggVorbis => ogg::read(src, false),
         Format::OggFlac => ogg::read_flac(src),
+        Format::OggSpeex => ogg::read_speex(src),
         other => Err(format!("{other:?} files aren't supported").into()),
     }
 }

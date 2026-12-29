@@ -148,6 +148,18 @@ pub fn read_flac(src: &mut Source) -> Result<Raw> {
     Ok(comments.into_raw(samples as f64 / f64::from(rate), vec![]))
 }
 
+pub fn read_speex(src: &mut Source) -> Result<Raw> {
+    let head = starting_with(src, 0, b"Speex   ", None)?;
+    let (at, n) = head.packets[0];
+    let h = src.exact(at, n)?.to_vec();
+    let rate = h.get(36..40).map_or(0, |r| u32::from_le_bytes([r[0], r[1], r[2], r[3]]));
+    if !head.first() || rate == 0 {
+        return Err("damaged Speex header".into());
+    }
+    let (comments, _) = Comments::parse(&next_packet(src, &head)?, false)?;
+    Ok(comments.into_raw(last_position(src, head.serial)? as f64 / f64::from(rate), vec![]))
+}
+
 /// The packet that starts on the page after `head` in the same stream.
 fn next_packet(src: &mut Source, head: &Page) -> Result<Vec<u8>> {
     let mut pos = head.end;

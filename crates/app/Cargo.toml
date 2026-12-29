@@ -38,4 +38,5 @@ glib-unix = "0.22"
 glib-build-tools = "0.22"
 
 [dev-dependencies]
+rusqlite = "0.44"
 tempfile = "3"

@@ -31,19 +31,26 @@ else
 fi
 x=$!
 TMPDIR="$work" /usr/bin/python3 tests/rust/fake_devices.py >"$work/devices" 2>&1 &
-trap 'kill $x $! 2>/dev/null; rm -rf "$work"' EXIT
+fakes=$!
+system= broadway=
+trap 'kill $x $fakes $system $broadway 2>/dev/null; rm -rf "$work"' EXIT
 scripts/make-sample-library.sh "$work/books" >/dev/null
-mkdir -m 700 "$work/run"
+mkdir -m 700 "$work/run" "$work/run/system"
 # a bus without services, so no portals or file system helpers are started
 cat >"$work/bus.conf" <<EOF
 <busconfig><type>session</type><listen>unix:dir=$work/run</listen><policy context="default">
 <allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy></busconfig>
 EOF
+sed "s|unix:dir=$work/run|unix:path=$work/run/system/bus|" "$work/bus.conf" >"$work/system.conf"
+dbus-daemon --config-file="$work/system.conf" --nofork &
+system=$!
+XDG_RUNTIME_DIR="$work/run" gtk4-broadwayd ":$n" >/dev/null 2>&1 &
+broadway=$!
 sleep 1
 for _ in 1 2 3 4 5 6 7 8 9; do grep -q ready "$work/devices" || sleep 0.5; done
 grep -q ready "$work/devices" || { cat "$work/devices"; exit 1; }
 env -i PATH="$PATH" HOME="$work" LANG=C.UTF-8 TMPDIR="$work" DISPLAY=":$n" GDK_BACKEND=x11 XDG_RUNTIME_DIR="$work/run" \
-    DBUS_SYSTEM_BUS_ADDRESS="unix:path=$work/none" GSETTINGS_BACKEND=memory GSK_RENDERER=cairo ADW_DISABLE_PORTAL=1 GIO_USE_VFS=local GIO_USE_VOLUME_MONITOR=unix \
+    DBUS_SYSTEM_BUS_ADDRESS="unix:path=$work/run/system/bus" BROADWAY_DISPLAY=":$n" GSETTINGS_BACKEND=memory GSK_RENDERER=cairo ADW_DISABLE_PORTAL=1 GIO_USE_VFS=local GIO_USE_VOLUME_MONITOR=unix \
     GTK_A11Y=none LECTERN_NON_UNIQUE=1 LECTERN_AUDIO_SINK="fakesink sync=true async=true" \
     LECTERN_TEST_BOOKS="$work/books" RUST_BACKTRACE="${RUST_BACKTRACE:-0}" LECTERN_DEBUG="${LECTERN_DEBUG:-}" LECTERN_OWNTONE="$PWD/tests/rust/fake_owntone.py" \
     dbus-run-session --config-file="$work/bus.conf" -- "$test" "$@" || { cat "$work/devices"; exit 1; }

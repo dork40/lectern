@@ -10,7 +10,7 @@ use lectern_core::models::{Book, Chapter};
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// What the streaming thread needs to go on with the next file without a gap.
 #[derive(Default)]
@@ -30,6 +30,8 @@ pub struct Player {
     track: Cell<usize>,
     /// Place in the file to go to once it is open.
     pending: Cell<Option<f64>>,
+    /// Place in the file it is jumping to, and since when. Until it is there GStreamer may still say the old place or 0.
+    jumping: Cell<Option<(f64, Instant)>>,
     playing: Cell<bool>,
     rate: Cell<f64>,
     last: Cell<f64>,
@@ -96,6 +98,7 @@ impl Player {
             book: RefCell::default(),
             track: Cell::new(0),
             pending: Cell::new(None),
+            jumping: Cell::new(None),
             playing: Cell::new(false),
             rate: Cell::new(1.0),
             last: Cell::new(0.0),
@@ -183,7 +186,9 @@ impl Player {
         if self.at_end.get() {
             return self.duration();
         }
-        if let Some(p) = self.pipeline.query_position::<gst::ClockTime>() {
+        if let Some((to, _)) = self.jumping.get().filter(|j| j.1.elapsed() < Duration::from_secs(2)) {
+            self.last.set(self.offset() + to);
+        } else if let Some(p) = self.pipeline.query_position::<gst::ClockTime>() {
             self.last.set(self.offset() + p.nseconds() as f64 / 1e9);
         }
         if let Some(o) = self.output().filter(|_| self.playing.get()) {
@@ -541,6 +546,9 @@ impl Player {
     }
 
     fn set_state(&self, state: gst::State) {
+        if state < gst::State::Paused {
+            self.jumping.set(None);
+        }
         // what goes wrong comes as a message
         let _ = self.pipeline.set_state(state);
     }
@@ -579,8 +587,9 @@ impl Player {
             gst::SeekType::None,
             gst::ClockTime::NONE,
         );
-        if done.is_err() {
-            log::debug!("seek to {local:.2} refused");
+        match done {
+            Ok(()) => self.jumping.set(Some((local.max(0.0), Instant::now()))),
+            Err(_) => log::debug!("seek to {local:.2} refused"),
         }
     }
 
@@ -596,6 +605,7 @@ impl Player {
                 }
             }
             MessageView::AsyncDone(_) => {
+                self.jumping.set(None);
                 if let Some(local) = self.pending.take() {
                     if local > 0.05 || self.rate.get() != 1.0 {
                         self.do_seek(local);

@@ -16,6 +16,13 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+mod controls;
+mod desktop;
+mod surroundings;
+
+use controls::*;
+use surroundings::*;
+
 type Test = (&'static str, fn());
 
 macro_rules! tests {
@@ -57,6 +64,21 @@ tests!(
     plays_on_dlna,
     plays_over_airplay,
     device_that_cannot_reach_us,
+    screen_off_on_hyprland,
+    screen_off_on_hyprland_with_lua,
+    screen_off_on_gnome,
+    screen_off_on_plasma,
+    no_suspend_while_playing,
+    opens_the_folder,
+    second_start_and_command_line,
+    without_a_display,
+    maximized_is_kept,
+    speed_and_skip_silence_button,
+    effects_button,
+    menu_on_a_tile,
+    loaded_book_follows_its_files,
+    progress_of_a_scan,
+    reads_again_after_new_rules,
 );
 
 fn main() {
@@ -92,6 +114,7 @@ fn main() {
         for (var, dir) in [("XDG_DATA_HOME", "data"), ("XDG_CACHE_HOME", "cache"), ("XDG_STATE_HOME", "state")] {
             run.env(var, home.path().join(dir));
         }
+        surroundings_for(name, home.path(), &mut run);
         let mut child = run.spawn().unwrap();
         let ok = loop {
             match child.try_wait().unwrap() {
@@ -110,6 +133,34 @@ fn main() {
         }
     }
     assert!(failed.is_empty(), "failed: {failed:?}");
+}
+
+/// Some tests want another desktop around them.
+fn surroundings_for(test: &str, home: &std::path::Path, run: &mut std::process::Command) {
+    if test.contains("hyprland") {
+        // notes what it is told; the screen is dark until there is a file called "on"
+        let folder = home.join("hyprctl");
+        std::fs::create_dir(&folder).unwrap();
+        let answer = if test.ends_with("lua") { "ok" } else { "error" };
+        let script = format!(
+            "#!/bin/sh\ncd {}\necho \"$*\" >>log\ncase \"$*\" in\n*monitors) [ -e on ] && s=true || s=false\n\
+             echo '[{{\"dpmsStatus\": '$s'}}]';;\n*getoption*) echo '{{\"int\": 0}}';;\neval*) echo {answer};;\nesac\n",
+            folder.display()
+        );
+        std::fs::write(folder.join("hyprctl"), script).unwrap();
+        let made = std::process::Command::new("chmod").arg("+x").arg(folder.join("hyprctl")).status().unwrap();
+        assert!(made.success());
+        let path = format!("{}:{}", folder.display(), std::env::var("PATH").unwrap());
+        run.env("PATH", path).env("HYPRLAND_INSTANCE_SIGNATURE", "test").env("LECTERN_TEST_HYPRCTL", &folder);
+    }
+    for (what, desktop) in [("gnome", "GNOME"), ("plasma", "KDE")] {
+        if test.contains(what) {
+            run.env("XDG_CURRENT_DESKTOP", desktop);
+        }
+    }
+    if test == "maximized_is_kept" {
+        run.env("GDK_BACKEND", "broadway");
+    }
 }
 
 /// Plays the three cover services on this computer. It knows covers for "Small Hours", drops the line for "offline", and

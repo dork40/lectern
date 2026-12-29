@@ -298,6 +298,25 @@ class Database:
                                (*(new[c] for c in cols), old_id))
             self._conn.commit()
 
+    def row(self, book_id):
+        """The stored row of a book as a dict, as detach() takes it."""
+        return dict(self._query("SELECT * FROM books WHERE id=?", (book_id,))[0])
+
+    def detach(self, old, data):
+        """Another book was put in the place of one: ``old`` is its row from before, ``data`` the new
+        book. The old one keeps its id and everything that hangs on it, out of sight until adopt()
+        gives it its new place. Returns the id of the new book."""
+        cols = [c for c in self._SCANNED if c not in ("path", "root")] + ["cover_path", "cover_source"]
+        with self._lock:
+            try:
+                self._conn.execute(
+                    f"UPDATE books SET path=?, root=?, {', '.join(f'{c}=?' for c in cols)} WHERE id=?",
+                    (f"{old['path']}::was {old['id']}", REMOVED_ROOT, *(old[c] for c in cols), old["id"]))
+                return self.upsert_book(data)       # saves both
+            except BaseException:
+                self._conn.rollback()
+                raise
+
     def set_cover(self, book_id, path, source):
         self._exec("UPDATE books SET cover_path=?, cover_source=? WHERE id=?", (path, source, book_id))
 

@@ -132,7 +132,7 @@ def test_one_renamed_onto_the_other(lib):  # noqa: F811
     write(two, "Summer Field", 2000)
     first, second = listened(lib, one, 100.0), listened(lib, two, 200.0)
     shutil.copy(one, away)
-    two.rename(one)
+    two.replace(one)
     assert places(lib) == {"one.mp3": kept(second, 200.0)}
     assert places(lib) == {"one.mp3": kept(second, 200.0)}
     away.rename(lib.a / "back.mp3")             # what was in the first one is not lost
@@ -194,7 +194,7 @@ def test_a_better_file_renamed_onto_the_book(lib):  # noqa: F811
     write(book, "Winter Road", 1000)
     write(better, "Winter Road, new recording", 1300)
     old_id = listened(lib, book, 321.0)
-    better.rename(book)
+    better.replace(book)
     assert places(lib) == {"book.mp3": kept(old_id, 321.0)}
 
 

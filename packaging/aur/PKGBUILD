@@ -33,7 +33,7 @@ optdepends=('playerctl: control playback from the command line'
             'avahi: needed by OwnTone to find AirPlay devices')
 options=('!lto' '!debug')  # Cargo does its own; makepkg's breaks the C parts
 source=("$pkgname-$pkgver.tar.gz::https://github.com/dork40/lectern/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('df1547a49eb8be4f99fa03b2c6de040e46813f643387fb2c3b03351992e1ee2a')
 
 prepare() {
   cd "$srcdir/$pkgname-$pkgver"

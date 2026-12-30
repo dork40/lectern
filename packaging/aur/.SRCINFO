@@ -1,6 +1,6 @@
 pkgbase = lectern
 	pkgdesc = Audiobook player with sleep timer, automatic cover art and volume boost (GTK4/libadwaita)
-	pkgver = 1.0.0
+	pkgver = 1.0.1
 	pkgrel = 1
 	url = https://github.com/dork40/lectern
 	arch = x86_64
@@ -31,7 +31,7 @@ pkgbase = lectern
 	optdepends = avahi: needed by OwnTone to find AirPlay devices
 	options = !lto
 	options = !debug
-	source = lectern-1.0.0.tar.gz::https://github.com/dork40/lectern/archive/refs/tags/v1.0.0.tar.gz
+	source = lectern-1.0.1.tar.gz::https://github.com/dork40/lectern/archive/refs/tags/v1.0.1.tar.gz
 	sha256sums = 687607304216ec7ed1850fc93b829ab21abc8e32a197e9923e074be756320762
 
 pkgname = lectern

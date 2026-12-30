@@ -2,7 +2,7 @@
 # Builds from this source tree: run `makepkg -si` in the project directory.
 # The one for a release is packaging/aur/PKGBUILD.
 pkgname=lectern
-pkgver=1.0.0
+pkgver=1.0.1
 pkgrel=1
 pkgdesc="Audiobook player with sleep timer, automatic cover art and volume boost (GTK4/libadwaita)"
 arch=('x86_64')

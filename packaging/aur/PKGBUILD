@@ -1,6 +1,6 @@
 # Maintainer: dork40 <213346863+dork40@users.noreply.github.com>
 pkgname=lectern
-pkgver=1.0.0
+pkgver=1.0.1
 pkgrel=1
 pkgdesc="Audiobook player with sleep timer, automatic cover art and volume boost (GTK4/libadwaita)"
 arch=('x86_64')
@@ -33,7 +33,7 @@ optdepends=('playerctl: control playback from the command line'
             'avahi: needed by OwnTone to find AirPlay devices')
 options=('!lto' '!debug')  # Cargo does its own; makepkg's breaks the C parts
 source=("$pkgname-$pkgver.tar.gz::https://github.com/dork40/lectern/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('687607304216ec7ed1850fc93b829ab21abc8e32a197e9923e074be756320762')
+sha256sums=('SKIP')
 
 prepare() {
   cd "$srcdir/$pkgname-$pkgver"

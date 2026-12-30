@@ -29,6 +29,8 @@ import gi
 gi.require_version("Gst", "1.0")
 from gi.repository import GLib, GObject, Gst  # noqa: E402
 
+from .util import run_in_thread  # noqa: E402
+
 # pychromecast (and the requests stack it pulls in) costs ~0.3 s to import, so
 # it is loaded on first use instead of at startup. find_spec only checks it's there.
 HAVE_PYCHROMECAST = importlib.util.find_spec("pychromecast") is not None
@@ -411,6 +413,7 @@ class CastManager(GObject.Object):
         self._stop_id = 0
         self._others = []       # Roku + DLNA + AirPlay devices from the last network scan
         self._scanning = False
+        self._loading = False
         self._pin = None
         self._pin_event = threading.Event()
         self._owntone = None
@@ -432,7 +435,14 @@ class CastManager(GObject.Object):
 
     def discover(self, seconds=60):
         """Look for devices for a while (called when the "Play On" menu opens)."""
-        self._ensure_zeroconf()
+        if self._loading:
+            return
+        if self.zconf is None:
+            # not on the main thread: on Windows, where every library is checked first, the window
+            # stood still for ten seconds
+            self._loading = self._scanning = True
+            run_in_thread(self._load, callback=lambda _r: self._loaded(seconds), error_callback=self._not_loaded)
+            return
         if self.chromecast and self.browser is None:
             changed = lambda *_: GLib.idle_add(lambda: (self.emit("devices-changed"), False)[1])  # noqa: E731
             disc = _pychromecast().discovery
@@ -444,6 +454,20 @@ class CastManager(GObject.Object):
         if self._stop_id:
             GLib.source_remove(self._stop_id)
         self._stop_id = GLib.timeout_add_seconds(seconds, self._stop_discovery)
+
+    def _load(self):
+        if self.chromecast:
+            _pychromecast()
+        self._ensure_zeroconf()
+
+    def _loaded(self, seconds):
+        self._loading = self._scanning = False
+        self.discover(seconds)
+        self.emit("devices-changed")
+
+    def _not_loaded(self, error):
+        self._loading = self._scanning = False
+        self.emit("failed", f"Can't look for devices: {error}")
 
     def _ensure_zeroconf(self):
         if self.zconf is None:

@@ -137,7 +137,7 @@ Android does.
 
 | | What | Python | Rust | Proof, or what is missing |
 |---|---|---|---|---|
-| W1 | Library: grid and list, Continue Listening, counts, empty pages | ui/library.py | done | `compare_look.sh`, `search_filter_and_views` |
+| W1 | Library: grid and list, Continue Listening, counts, empty pages | ui/library.py | done | `compare_look.sh`, `search_filter_and_views`, `continue_card_plays_and_pauses` |
 | W2 | Search, filter, sort, group | ui/library.py | done | `search_filter_and_views`, `sorting`, `groups_in_series_order` |
 | W3 | Menu on a book tile (right click) | ui/library.py | done | `menu_on_a_tile` |
 | W4 | Book page: cover, details, progress, chapters, bookmarks, menu | ui/detail.py | done | `book_page_and_menu_actions`, `compare_look.sh`, `find_cover_and_embed_it` |

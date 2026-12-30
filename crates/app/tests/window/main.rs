@@ -41,6 +41,7 @@ tests!(
     bookmarks_in_the_window,
     search_filter_and_views,
     book_page_and_menu_actions,
+    continue_card_plays_and_pauses,
     media_keys,
     closed_window_goes_on_playing,
     new_book_appears_by_itself,
@@ -557,6 +558,34 @@ fn search_filter_and_views() {
         pause(300).await;
         assert!(shows("Penny Arden") && shows("Ines Calloway"));
         assert_eq!(["view", "group", "sort", "filter"].map(|k| app.text(k)), ["list", "author", "title", "all"]);
+    });
+}
+
+fn continue_card_plays_and_pauses() {
+    {
+        let db = scanned();
+        let b = find(&db, "Quiet Orbit");
+        db.save_progress(b.id, 55.0, None, true).unwrap();
+    }
+    with_app(&[], |app, w| async move {
+        let button = |w: &MainWindow| {
+            let all = descendants(w.window.upcast_ref());
+            all.into_iter().find(|c| c.has_css_class("hero-play")).and_downcast::<gtk::Button>().expect("the button")
+        };
+        let shows = |w: &MainWindow, icon: &str, tip: &str| {
+            let b = button(w);
+            b.icon_name().is_some_and(|i| i == icon) && b.tooltip_text().is_some_and(|t| t == tip)
+        };
+        assert!(shows(&w, "media-playback-start-symbolic", "Resume"));
+        button(&w).emit_clicked();
+        until("the sound", || app.player.position() > 55.5).await;
+        until("the button to say pause", || shows(&w, "media-playback-pause-symbolic", "Pause")).await;
+        button(&w).emit_clicked();
+        assert!(!app.player.playing(), "the pause button pauses");
+        until("the button to say play", || shows(&w, "media-playback-start-symbolic", "Resume")).await;
+        let at = app.player.position();
+        button(&w).emit_clicked();
+        until("the sound again", || app.player.playing() && app.player.position() > at + 0.3).await;
     });
 }
 

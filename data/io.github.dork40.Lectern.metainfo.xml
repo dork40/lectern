@@ -44,23 +44,28 @@
   </keywords>
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/dork40/lectern/v1.0.0/docs/screenshots/library.png</image>
+      <image>https://raw.githubusercontent.com/dork40/lectern/v1.0.1/docs/screenshots/library.png</image>
       <caption>Your library, with covers found automatically</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/dork40/lectern/v1.0.0/docs/screenshots/now-playing.png</image>
+      <image>https://raw.githubusercontent.com/dork40/lectern/v1.0.1/docs/screenshots/now-playing.png</image>
       <caption>Now playing</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/dork40/lectern/v1.0.0/docs/screenshots/book.png</image>
+      <image>https://raw.githubusercontent.com/dork40/lectern/v1.0.1/docs/screenshots/book.png</image>
       <caption>A book's chapters and bookmarks</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/dork40/lectern/v1.0.0/docs/screenshots/sleep-timer.png</image>
+      <image>https://raw.githubusercontent.com/dork40/lectern/v1.0.1/docs/screenshots/sleep-timer.png</image>
       <caption>Sleep timer</caption>
     </screenshot>
   </screenshots>
   <releases>
+    <release version="1.0.1" date="2026-12-29">
+      <description>
+        <p>The button on the Continue Listening card pauses the book while it plays; it did nothing before</p>
+      </description>
+    </release>
     <release version="1.0.0" date="2026-12-29">
       <description>
         <ul>

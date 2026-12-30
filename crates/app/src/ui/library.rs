@@ -125,7 +125,9 @@ impl View {
             Self::Hero { progress, left, play } => {
                 set_fraction(progress, b.progress());
                 left.set_label(&b.time_left_text());
-                set_icon(play, play_icon(app.player.playing() && app.player.is_loaded(b.id)));
+                let playing = app.player.playing() && app.player.is_loaded(b.id);
+                set_icon(play, play_icon(playing));
+                play.set_tooltip_text(Some(if playing { "Pause" } else { "Resume" }));
             }
             Self::Small { progress } => set_fraction(progress, b.progress()),
         }
@@ -691,7 +693,13 @@ impl Library {
         let play = gtk::Button::builder().valign(gtk::Align::Center).tooltip_text("Resume");
         let play = play.css_classes(["circular", "suggested-action", "hero-play"]).build();
         let (app, book) = (self.app.clone(), b.clone());
-        play.connect_clicked(move |_| app.play_book(&book, None, true));
+        play.connect_clicked(move |_| {
+            if app.player.playing() && app.player.is_loaded(book.id) {
+                app.player.pause();
+            } else {
+                app.play_book(&book, None, true);
+            }
+        });
         card.append(&play);
         let opener = self.opener(vec![b.id]);
         let click = gtk::GestureClick::new();

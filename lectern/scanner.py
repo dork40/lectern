@@ -193,7 +193,7 @@ def discover(root, unreadable=None):
     out = []
 
     def failed(e):
-        if IS_WINDOWS and len(e.filename) >= 248:
+        if IS_WINDOWS and len(e.filename or "") >= 248:
             log.warning("path too long for Windows (%d characters), see the README: %s", len(e.filename), e.filename)
         if e.errno not in (errno.ENOENT, errno.ENOTDIR) and unreadable is not None:
             log.warning("cannot read %s: %s", e.filename, e.strerror)

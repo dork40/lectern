@@ -7,6 +7,7 @@ and file changes.
 """
 import logging
 import os
+import time
 
 import gi
 
@@ -64,6 +65,8 @@ class Player(GObject.Object):
         self._rate = 1.0
         self._last_pos = 0.0
         self._chapter = -1
+        # place in the file it is jumping to, and since when: until it is there, GStreamer may still say the old one
+        self._jumping = None
         self._at_end = False
         self._tick_id = 0
         self._gapless_next = None     # track index queued by about-to-finish
@@ -112,9 +115,12 @@ class Player(GObject.Object):
             return track.offset + self._pending_seek
         if self._at_end:
             return self.book.duration
-        ok, pos = self.pipeline.query_position(Gst.Format.TIME)
-        if ok and pos >= 0:
-            self._last_pos = track.offset + pos / Gst.SECOND
+        if self._jumping is not None and time.monotonic() - self._jumping[1] < 2.0:
+            self._last_pos = track.offset + self._jumping[0]
+        else:
+            ok, pos = self.pipeline.query_position(Gst.Format.TIME)
+            if ok and pos >= 0:
+                self._last_pos = track.offset + pos / Gst.SECOND
         if self.output is not None and self._want_playing:
             # AirPlay: the TV plays what we produced a few seconds ago (OwnTone's buffers)
             return max(self._output_anchor, self._last_pos - self.output.latency() * self._rate)
@@ -432,6 +438,7 @@ class Player(GObject.Object):
     def _open_track(self, idx, local):
         self._gapless_next = None
         self._failed = False
+        self._jumping = None
         self.track_index = idx
         track = self.book.tracks[idx]
         self.pipeline.set_state(Gst.State.READY)
@@ -444,7 +451,9 @@ class Player(GObject.Object):
         ok = self.pipeline.seek(self._rate, Gst.Format.TIME, flags,
                                 Gst.SeekType.SET, int(max(0.0, local) * Gst.SECOND),
                                 Gst.SeekType.NONE, -1)
-        if not ok:
+        if ok:
+            self._jumping = (max(0.0, local), time.monotonic())
+        else:
             log.debug("seek to %.2f refused", local)
 
     def _on_message(self, _bus, msg):
@@ -454,6 +463,7 @@ class Player(GObject.Object):
             if s is not None and s.get_name() == "level":
                 self.fx.handle_level(s)
         elif t == Gst.MessageType.ASYNC_DONE:
+            self._jumping = None
             if self._pending_seek is not None:
                 local = self._pending_seek
                 self._pending_seek = None

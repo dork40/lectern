@@ -65,10 +65,13 @@ Other ways:
    [release](https://github.com/dork40/lectern/releases) that has one.
 2. Right-click it, choose *Extract All*, and put the `Lectern` folder where you like.
 3. Start `Lectern.exe` in it. Nothing else has to be installed.
+4. The first time, Windows says *Windows protected your PC* and *Unknown publisher*: click *More info*, then
+   *Run anyway*. The first start can take half a minute, because Windows checks every file. If the window opens
+   behind another one, Lectern blinks in the taskbar. After that it starts in about two seconds.
 
-Windows will warn about an unknown publisher the first time, because the program isn't signed
-(a certificate costs money every year). Get it only from the release page above. If you'd rather
-not run an unsigned program, that is a fair choice.
+The warning comes because the program isn't signed (a certificate costs money every year). Get it only from the
+release page above. If you'd rather not run an unsigned program, that is a fair choice. Where *Smart App Control*
+is on, Windows doesn't run unsigned programs at all.
 
 To update, replace the folder; your library is kept somewhere else (see the FAQ). To uninstall,
 delete the folder.
@@ -85,9 +88,10 @@ It is the same app with the same look. What is different on Windows:
 | *Open With* | Works; choose `Lectern.exe` yourself once, there is no installer that registers it |
 
 **What has been tested:** every change is tried on GitHub's Windows Server 2025 machines, where the
-finished program plays a made-up library without a sound card: chapters, seeking, speed, bookmarks,
-sleep timer, closing and reopening. Sound from real speakers, casting to real devices, turning a
-real screen off, and Windows 10 or 11 on an ordinary PC have **not** been tested yet. Known limit:
+finished program plays a made-up library without a sound card. The whole program was also tried by hand on a new
+Windows 11 (26H2) in a virtual machine: download, updating from an older version, sound, media keys, sleep timer,
+100, 125 and 150 % scaling. Casting to real devices, turning a real screen off, Windows 10 and an ordinary PC
+have **not** been tested yet. Known limits: Windows' media controls call the program *Unknown app*, and
 dragging the window to a screen edge and <kbd>Win</kbd>+<kbd>↑</kbd> did not snap it there; the maximise button and
 a double-click on the title bar work.
 
@@ -192,6 +196,10 @@ Without `swh-plugins` a basic soft limiter is used instead (about +9 dB at most)
 **My TV isn't found when casting.** On Windows, allow Lectern on private networks when Windows
 Firewall asks. On Linux, if a firewall blocks port 8765, Lectern notices and offers
 the fix. For AirPlay, make sure Avahi is running.
+
+**A book is missing on Windows.** Its path may be too long: Windows opens paths of 260 characters and more only if
+that is switched on. Shorten the names of the folders, or run this in PowerShell as administrator and start
+Lectern again: `Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem LongPathsEnabled 1`
 
 **I closed the window but it's still playing.** That's on purpose, so media keys keep working.
 Open Lectern again to get the window back.

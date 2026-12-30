@@ -200,12 +200,19 @@ class Application(Adw.Application):
                 full = self.setting("scan_version") != SCAN_VERSION  # metadata rules improved
                 self.scanner.scan(full=full)
             self.set_setting("scan_version", SCAN_VERSION)
+            if IS_WINDOWS:
+                GLib.timeout_add(1000, self._look_here)
         if self._held:              # coming back from background playback
             self._held = False
             self.release()
             if self.shell:
                 self.shell.hide_tray()
         self.window.present()
+
+    def _look_here(self):
+        from .win.shell import call_attention, main_window
+        call_attention(main_window())
+        return GLib.SOURCE_REMOVE
 
     def _on_signal(self, sig):
         log.info("received signal %d, saving and quitting", sig)

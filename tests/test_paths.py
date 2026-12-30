@@ -1,4 +1,8 @@
+import os
+import sys
 from pathlib import Path
+
+import pytest
 
 from lectern import paths
 
@@ -39,3 +43,22 @@ def test_display(monkeypatch):
     assert paths.display(book).startswith("~")
     monkeypatch.setattr(paths, "IS_WINDOWS", True)
     assert paths.display(book) == book
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="makes such paths, which Windows may refuse")
+def test_no_book_from_a_path_windows_cannot_open(tmp_path, monkeypatch, caplog):
+    """Windows lists files with long paths, but doesn't open them unless its setting for that is on."""
+    from lectern import scanner
+    folder = tmp_path / ("Title " + "y" * 120)
+    folder.mkdir()
+    short, long = tmp_path / "Short.m4b", folder / ("z" * 200 + ".m4b")
+    short.touch()
+    long.touch()
+    assert len(str(long)) >= 260
+    monkeypatch.setattr(scanner, "IS_WINDOWS", True)
+    allowed = os.path.exists
+    monkeypatch.setattr(os.path, "exists", lambda p: len(str(p)) < 260 and allowed(p))
+    assert [c.path for c in scanner.discover(tmp_path)] == [str(short)]
+    assert "too long for Windows" in caplog.text
+    monkeypatch.setattr(os.path, "exists", allowed)       # the setting is on
+    assert {c.path for c in scanner.discover(tmp_path)} == {str(short), str(long)}

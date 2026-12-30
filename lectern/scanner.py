@@ -172,6 +172,17 @@ def group_files(files, album=album_of):
     return books
 
 
+def _within_reach(files):
+    """Windows opens a path of 260 characters and more only if its setting for long paths is on. Without
+    it such a book would be listed, but never play."""
+    if not IS_WINDOWS:
+        return files
+    lost = [f for f in files if len(f) >= 260 and not os.path.exists(f)]
+    for f in lost:
+        log.warning("path too long for Windows (%d characters), see the README: %s", len(f), f)
+    return [f for f in files if f not in lost] if lost else files
+
+
 def discover(root, unreadable=None):
     """Walk ``root`` and return a Candidate per book (see group_files for the rules).
 
@@ -182,6 +193,8 @@ def discover(root, unreadable=None):
     out = []
 
     def failed(e):
+        if IS_WINDOWS and len(e.filename) >= 248:
+            log.warning("path too long for Windows (%d characters), see the README: %s", len(e.filename), e.filename)
         if e.errno not in (errno.ENOENT, errno.ENOTDIR) and unreadable is not None:
             log.warning("cannot read %s: %s", e.filename, e.strerror)
             unreadable.append(e.filename)
@@ -203,9 +216,9 @@ def discover(root, unreadable=None):
                 sub_audio = _audio_in(sub, sub_names)
                 if sub_audio:
                     beside[sub], names[sub] = metadata.chapters_files(sub_names), sub_names
-                    disc_files += [os.path.join(sub, n) for n in sub_audio]
+                    disc_files += _within_reach([os.path.join(sub, n) for n in sub_audio])
                     dirnames.remove(d)
-        files = [os.path.join(dirpath, n) for n in audio]
+        files = _within_reach([os.path.join(dirpath, n) for n in audio])
         if not files and not disc_files:
             continue
 

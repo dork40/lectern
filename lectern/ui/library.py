@@ -383,7 +383,10 @@ class LibraryPage(Adw.NavigationPage):
         next message, and a message with the focus never goes away."""
         focus = self.window.get_focus()
         if focus is not None and not focus.get_mapped() and focus.is_ancestor(self.stack):
+            viewport = self.scroller.get_child()
+            viewport.set_scroll_to_focus(False)      # nobody pressed a key: the page stays where it is
             self.scroller.child_focus(Gtk.DirectionType.TAB_FORWARD)
+            viewport.set_scroll_to_focus(True)
 
     def _set_wide(self, wide):
         if wide != self.wide:

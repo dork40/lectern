@@ -9,7 +9,7 @@ if sys.platform != "win32":
 
 from gi.repository import GLib, GObject  # noqa: E402
 
-from lectern.win import media, power, shell, watch  # noqa: E402
+from lectern.win import media, power, shell, tls, watch  # noqa: E402
 
 
 def spin(until, seconds=5):
@@ -101,6 +101,17 @@ def test_sleep_inhibitor():
     assert power.kernel32.SetThreadExecutionState(power.ES_CONTINUOUS | power.ES_SYSTEM_REQUIRED) & 1
     inh.set(False)
     assert not power.kernel32.SetThreadExecutionState(power.ES_CONTINUOUS) & 1
+
+
+def test_https_works_on_a_new_computer():
+    """Windows itself starts with a few root certificates only and fetches others when it needs them."""
+    names = {dict(x[0] for x in c["subject"]).get("commonName") for c in tls.context().get_ca_certs()}
+    assert {"ISRG Root X1", "GTS Root R1", "DigiCert Global Root G2"} <= names
+
+
+def test_a_window_behind_others_blinks(window):
+    assert not shell.call_attention(None)
+    assert shell.call_attention(window.hwnd)        # hidden, so never the one in front
 
 
 def test_screen_counts_as_off_until_input(monkeypatch):

@@ -55,6 +55,11 @@ class NOTIFYICONDATAW(ctypes.Structure):
                 ("guidItem", ctypes.c_byte * 16), ("hBalloonIcon", wt.HICON)]
 
 
+class FLASHWINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wt.UINT), ("hwnd", wt.HWND), ("dwFlags", wt.DWORD), ("uCount", wt.UINT),
+                ("dwTimeout", wt.DWORD)]
+
+
 def _proto(fn, res, *args):
     fn.restype, fn.argtypes = res, args
 
@@ -77,6 +82,8 @@ _proto(user32.AppendMenuW, wt.BOOL, wt.HMENU, wt.UINT, ctypes.c_size_t, wt.LPCWS
 _proto(user32.DestroyMenu, wt.BOOL, wt.HMENU)
 _proto(user32.TrackPopupMenu, wt.BOOL, wt.HMENU, wt.UINT, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.HWND,
        wt.LPVOID)
+_proto(user32.GetForegroundWindow, wt.HWND)
+_proto(user32.FlashWindowEx, wt.BOOL, ctypes.POINTER(FLASHWINFO))
 _proto(user32.GetCursorPos, wt.BOOL, ctypes.POINTER(wt.POINT))
 _proto(user32.PostMessageW, wt.BOOL, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
 _proto(kernel32.GetModuleHandleW, wt.HMODULE, wt.LPCWSTR)
@@ -267,6 +274,16 @@ def main_window(title=APP_NAME):
         return True
     user32.EnumThreadWindows(kernel32.GetCurrentThreadId(), each, 0)
     return found[0] if found else None
+
+
+def call_attention(hwnd):
+    """Blink in the taskbar until the window is looked at, if it opened behind others: the first start takes
+    long (Windows checks every file), and then Windows no longer lets the window come to the front."""
+    if not hwnd or user32.GetForegroundWindow() == hwnd:
+        return False
+    info = FLASHWINFO(ctypes.sizeof(FLASHWINFO), hwnd, 0x2 | 0xC, 0, 0)      # FLASHW_TRAY, FLASHW_TIMERNOFG
+    user32.FlashWindowEx(ctypes.byref(info))
+    return True
 
 
 def is_zoomed(hwnd):

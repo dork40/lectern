@@ -66,8 +66,9 @@ Other ways:
 2. Right-click it, choose *Extract All*, and put the `Lectern` folder where you like.
 3. Start `Lectern.exe` in it. Nothing else has to be installed.
 4. The first time, Windows says *Windows protected your PC* and *Unknown publisher*: click *More info*, then
-   *Run anyway*. The first start can take half a minute, because Windows checks every file. If the window opens
-   behind another one, Lectern blinks in the taskbar. After that it starts in about two seconds.
+   *Run anyway*. The first start can take half a minute or longer, because Windows' virus protection checks
+   every file, and it may do so again after it has updated itself. If the window opens behind another one, Lectern
+   blinks in the taskbar. Otherwise it starts in about two seconds.
 
 The warning comes because the program isn't signed (a certificate costs money every year). Get it only from the
 release page above. If you'd rather not run an unsigned program, that is a fair choice. Where *Smart App Control*

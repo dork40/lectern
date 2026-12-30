@@ -6,12 +6,14 @@ import re
 import time
 
 import pytest
-from test_replaced_cover import BLUE, RED, load, paint, scanned, textures, ui  # noqa: F401 - fixtures
 
-from gi.repository import GdkPixbuf, GLib, GObject
+pytest.importorskip("fcntl", reason="AirPlay goes through OwnTone, which is Linux only")
+from test_replaced_cover import BLUE, RED, load, paint, scanned, textures, ui  # noqa: E402,F401 - fixtures
 
-from lectern import airplay
-from lectern.models import Book, Chapter
+from gi.repository import GdkPixbuf, GLib, GObject  # noqa: E402
+
+from lectern import airplay  # noqa: E402
+from lectern.models import Book, Chapter  # noqa: E402
 
 SPACING = 0.3
 

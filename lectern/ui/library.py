@@ -4,6 +4,7 @@ from pathlib import Path
 
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
 
+from ..paths import display
 from ..util import format_duration, natural_key
 from .cover import TEXTURES, CoverImage
 from .nowplaying import on_screen
@@ -336,6 +337,8 @@ class LibraryPage(Adw.NavigationPage):
         app.player.connect("position-changed", self._on_position)
         app.sleep.connect("changed", lambda *_: self._sync_title())
         self.connect("map", self._sync_progress)
+        self.connect("map", lambda *_: self._hold_still())
+        self._still = 0
         self.reload()
 
     # ----------------------------------------------------------- building
@@ -346,7 +349,7 @@ class LibraryPage(Adw.NavigationPage):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, halign=Gtk.Align.CENTER)
         default = Path.home() / "Audiobooks"
         if default.is_dir():
-            use = Gtk.Button(label="Use ~/Audiobooks", css_classes=["pill", "suggested-action"])
+            use = Gtk.Button(label=f"Use {display(default)}", css_classes=["pill", "suggested-action"])
             use.connect("clicked", lambda *_: self.app.add_folder(default))
             box.append(use)
             choose = Gtk.Button(label="Choose Another Folder…", css_classes=["pill"])
@@ -376,6 +379,27 @@ class LibraryPage(Adw.NavigationPage):
         live |= {("grid", size) + k[2:] for k in live for size in TILE_SIZES}
         self._cache = {k: w for k, w in self._cache.items() if k in live}
         self.rebuild()
+
+    def _keep_focus(self):
+        """The "Use this folder" button is gone once books appear. Without a new place the focus goes to the
+        next message, and a message with the focus never goes away."""
+        focus = self.window.get_focus()
+        if focus is not None and not focus.get_mapped() and focus.is_ancestor(self.stack):
+            self.scroller.child_focus(Gtk.DirectionType.TAB_FORWARD)
+
+    def _hold_still(self):
+        """The focus finds a new place when the window opens and when books are built again. Nobody pressed a
+        key then, so the page doesn't scroll there. (It used to start scrolled down a bit.)"""
+        viewport = self.scroller.get_child()
+        viewport.set_scroll_to_focus(False)
+        if self._still:
+            GLib.source_remove(self._still)
+
+        def follow_again():
+            self._still = 0
+            viewport.set_scroll_to_focus(True)
+            return GLib.SOURCE_REMOVE
+        self._still = GLib.timeout_add(1000, follow_again)
 
     def _set_wide(self, wide):
         if wide != self.wide:
@@ -414,6 +438,7 @@ class LibraryPage(Adw.NavigationPage):
         return sorted(books, key=key, reverse=reverse)
 
     def rebuild(self):
+        self._hold_still()
         self._widgets.clear()
         child = self.content.get_first_child()
         while child:
@@ -428,8 +453,7 @@ class LibraryPage(Adw.NavigationPage):
             if folders and self.app.scanner.running:
                 self.stack.set_visible_child_name("loading")
             elif folders:
-                home = str(Path.home())
-                where = ", ".join(f.replace(home, "~", 1) for f in folders)
+                where = ", ".join(display(f) for f in folders)
                 self.nobooks.set_description(
                     f"Put .m4b, .mp3, .opus, .flac or .ogg books (or folders of them) into {where}. "
                     "Lectern adds them automatically.")
@@ -458,6 +482,7 @@ class LibraryPage(Adw.NavigationPage):
             section.append(self._build_books(books))
             # the list view is clamped; keep its headers aligned with it
             self.content.append(Adw.Clamp(maximum_size=1000, child=section) if self.view == "list" else section)
+        self._keep_focus()
 
     def _grouped(self, books):
         if self.group == "none":

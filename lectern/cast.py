@@ -18,6 +18,7 @@ import re
 import secrets
 import shutil
 import socket
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -27,6 +28,8 @@ import gi
 
 gi.require_version("Gst", "1.0")
 from gi.repository import GLib, GObject, Gst  # noqa: E402
+
+from .util import run_in_thread  # noqa: E402
 
 # pychromecast (and the requests stack it pulls in) costs ~0.3 s to import, so
 # it is loaded on first use instead of at startup. find_spec only checks it's there.
@@ -120,6 +123,12 @@ def transcode_mp3(path, start, rate, effects, write, stop_event=None):
         pipe.set_state(Gst.State.NULL)
 
 
+class _HTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    # On Windows "reuse" means sharing the port with whoever has it, not taking over a closed one.
+    allow_reuse_address = sys.platform != "win32"
+
+
 class MediaServer:
     """Serves registered files only, with byte-range support (Chromecasts seek with ranges),
     plus live MP3 streams for devices that need them (``stream_url``)."""
@@ -187,7 +196,7 @@ class MediaServer:
                                 break
                             self.wfile.write(chunk)
                             remaining -= len(chunk)
-                except (BrokenPipeError, ConnectionResetError):
+                except ConnectionError:
                     pass  # the device closed the connection (normal when seeking)
 
             def _stream(self, spec, head):
@@ -205,7 +214,7 @@ class MediaServer:
                     return
                 try:
                     transcode_mp3(path, start, rate, effects, self.wfile.write)
-                except (BrokenPipeError, ConnectionResetError):
+                except ConnectionError:
                     pass
                 except OSError as e:
                     log.warning("stream failed: %s", e)
@@ -223,11 +232,10 @@ class MediaServer:
             return
         want = self.httpd.server_address[1] if self.httpd else self._port
         try:
-            httpd = ThreadingHTTPServer((host_ip, want), self._handler)
+            httpd = _HTTPServer((host_ip, want), self._handler)
         except OSError:
             log.warning("port %d busy; using a random port (a firewall rule for %d won't apply)", want, want)
-            httpd = ThreadingHTTPServer((host_ip, 0), self._handler)
-        httpd.daemon_threads = True
+            httpd = _HTTPServer((host_ip, 0), self._handler)
         old, self.httpd, self.host = self.httpd, httpd, host_ip
         self.port = httpd.server_address[1]
         threading.Thread(target=httpd.serve_forever, daemon=True, name="cast-http").start()
@@ -405,6 +413,7 @@ class CastManager(GObject.Object):
         self._stop_id = 0
         self._others = []       # Roku + DLNA + AirPlay devices from the last network scan
         self._scanning = False
+        self._loading = False
         self._pin = None
         self._pin_event = threading.Event()
         self._owntone = None
@@ -426,7 +435,14 @@ class CastManager(GObject.Object):
 
     def discover(self, seconds=60):
         """Look for devices for a while (called when the "Play On" menu opens)."""
-        self._ensure_zeroconf()
+        if self._loading:
+            return
+        if self.zconf is None:
+            # not on the main thread: on Windows, where every library is checked first, the window
+            # stood still for ten seconds
+            self._loading = self._scanning = True
+            run_in_thread(self._load, callback=lambda _r: self._loaded(seconds), error_callback=self._not_loaded)
+            return
         if self.chromecast and self.browser is None:
             changed = lambda *_: GLib.idle_add(lambda: (self.emit("devices-changed"), False)[1])  # noqa: E731
             disc = _pychromecast().discovery
@@ -438,6 +454,20 @@ class CastManager(GObject.Object):
         if self._stop_id:
             GLib.source_remove(self._stop_id)
         self._stop_id = GLib.timeout_add_seconds(seconds, self._stop_discovery)
+
+    def _load(self):
+        if self.chromecast:
+            _pychromecast()
+        self._ensure_zeroconf()
+
+    def _loaded(self, seconds):
+        self._loading = self._scanning = False
+        self.discover(seconds)
+        self.emit("devices-changed")
+
+    def _not_loaded(self, error):
+        self._loading = self._scanning = False
+        self.emit("failed", f"Can't look for devices: {error}")
 
     def _ensure_zeroconf(self):
         if self.zconf is None:
@@ -499,7 +529,7 @@ class CastManager(GObject.Object):
     def airplay_available(self):
         try:
             from .airplay import find_owntone
-        except ImportError:   # no cryptography (e.g. the Flatpak, which has no OwnTone either)
+        except ImportError:   # no cryptography (e.g. the Flatpak, which has no OwnTone either); Windows
             return False
         return find_owntone() is not None
 
@@ -577,9 +607,12 @@ class CastManager(GObject.Object):
                                                 device.extra["avtransport"], device.extra.get("rendering"))
             GLib.idle_add(lambda: (self.emit("connected", session), False)[1])
         except Exception as e:  # noqa: BLE001
-            from .airplay import PairingError
+            shown = (OSError,)
+            if device.kind == "airplay":
+                from .airplay import PairingError       # not importable where AirPlay isn't available
+                shown = (PairingError, OSError)
             log.warning("cannot connect to %s: %s", name, e)
-            msg = f"{name}: {e}" if isinstance(e, (PairingError, OSError)) else f"Couldn't connect to {name}"
+            msg = f"{name}: {e}" if isinstance(e, shown) else f"Couldn't connect to {name}"
             GLib.idle_add(lambda: (self.emit("failed", msg), False)[1])
 
     def firewall_hint(self, host_ip=None):

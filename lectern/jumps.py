@@ -53,9 +53,9 @@ def write_log(line):
     try:
         LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
         if LOG_PATH.exists() and LOG_PATH.stat().st_size > LOG_MAX_BYTES:
-            keep = LOG_PATH.read_text(errors="replace")[-LOG_MAX_BYTES // 2:]
-            LOG_PATH.write_text(keep)
-        with LOG_PATH.open("a") as f:
+            keep = LOG_PATH.read_text(encoding="utf-8", errors="replace")[-LOG_MAX_BYTES // 2:]
+            LOG_PATH.write_text(keep, encoding="utf-8")
+        with LOG_PATH.open("a", encoding="utf-8") as f:
             f.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} {line}\n")
     except OSError as e:
         log.debug("jump log: %s", e)

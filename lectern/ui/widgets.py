@@ -2,6 +2,7 @@
 from gi.repository import Adw, GLib, Gtk
 
 from ..audiofx import EQ_LABELS, PITCH_RANGE, TONE_RANGE, EffectSettings
+from ..paths import IS_WINDOWS
 from ..util import format_time
 
 SPEED_PRESETS = (0.8, 1.0, 1.25, 1.5, 1.75, 2.0)
@@ -385,6 +386,8 @@ class CastButton(Gtk.MenuButton):
                 searching.add_suffix(Adw.Spinner())
             self.list.append(searching)
         notes = ["Chromecast, Google TV, Roku TVs and DLNA/UPnP devices (smart TVs, Sonos, Kodi) are supported."]
+        if IS_WINDOWS:
+            notes.append("AirPlay is available on Linux only.")
         if p.casting and not p.cast_supports_effects:
             notes = ["Audio boost and effects don't apply on Chromecast."]
         self.note.set_label(" ".join(notes))

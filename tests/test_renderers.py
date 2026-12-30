@@ -31,7 +31,10 @@ def sample_audio():
     pipe.get_bus().timed_pop_filtered(10 * Gst.SECOND, Gst.MessageType.EOS | Gst.MessageType.ERROR)
     pipe.set_state(Gst.State.NULL)
     yield
-    SAMPLE.unlink(missing_ok=True)
+    try:
+        SAMPLE.unlink(missing_ok=True)
+    except PermissionError:      # Windows: a player of a finished test still has it open
+        pass
 
 
 def wait_for(cond, timeout=10.0):

@@ -2,6 +2,7 @@
 was replaced by another with the same name needs a new one."""
 import os
 import subprocess
+import sys
 from types import SimpleNamespace
 from urllib.parse import unquote, urlsplit
 
@@ -23,6 +24,8 @@ class Player(GObject.Object):
 @pytest.fixture
 def display(monkeypatch, tmp_path):
     """Asks a real MprisService over a private bus: (address now, addresses it announced)."""
+    if sys.platform == "win32":
+        pytest.skip("no D-Bus on Windows, see lectern/win/media.py")
     monkeypatch.setattr(mpris, "ART_LINKS", tmp_path / "art", raising=False)
     monkeypatch.setenv("LECTERN_NON_UNIQUE", "1")
     bus = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address"], stdout=subprocess.PIPE, text=True)

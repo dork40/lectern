@@ -1,12 +1,15 @@
 """A book opened with "Open With" from a drive outside the library folders, and the drive unplugged."""
 import os
 import shutil
+import sys
 
 import pytest
 from test_library_folders import add, remove
 from test_moved_books import assert_kept, lib  # noqa: F401 - lib is a fixture
 
 from lectern import scanner
+
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="reads Linux' list of mounted drives")
 
 
 @pytest.fixture

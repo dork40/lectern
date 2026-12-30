@@ -21,6 +21,7 @@ from difflib import SequenceMatcher
 from gi.repository import GLib, GObject
 
 from .const import COVER_CACHE, USER_AGENT
+from .paths import IS_WINDOWS
 
 log = logging.getLogger(__name__)
 
@@ -112,10 +113,17 @@ def best_match(results, title, author, threshold=AUTO_PICK_THRESHOLD):
 
 # ----------------------------------------------------------------- network
 
+def _certificates():
+    if not IS_WINDOWS:
+        return None
+    from .win.tls import context
+    return context()
+
+
 def http_get(url, timeout=TIMEOUT):
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout, context=_certificates()) as resp:
             return resp.read(), resp.headers.get("Content-Type", "")
     except urllib.error.HTTPError:
         raise

@@ -19,6 +19,7 @@ from . import metadata
 from .const import AUDIO_EXTS, CACHE_DIR, COVER_CACHE
 from .db import REMOVED_ROOT, USER_COVER_SOURCES, Database
 from .models import Chapter, Track
+from .paths import IS_WINDOWS, inside, skip_dir
 from .util import natural_key
 
 log = logging.getLogger(__name__)
@@ -171,6 +172,17 @@ def group_files(files, album=album_of):
     return books
 
 
+def _within_reach(files):
+    """Windows opens a path of 260 characters and more only if its setting for long paths is on. Without
+    it such a book would be listed, but never play."""
+    if not IS_WINDOWS:
+        return files
+    lost = [f for f in files if len(f) >= 260 and not os.path.exists(f)]
+    for f in lost:
+        log.warning("path too long for Windows (%d characters), see the README: %s", len(f), f)
+    return [f for f in files if f not in lost] if lost else files
+
+
 def discover(root, unreadable=None):
     """Walk ``root`` and return a Candidate per book (see group_files for the rules).
 
@@ -181,12 +193,14 @@ def discover(root, unreadable=None):
     out = []
 
     def failed(e):
+        if IS_WINDOWS and len(e.filename or "") >= 248:
+            log.warning("path too long for Windows (%d characters), see the README: %s", len(e.filename), e.filename)
         if e.errno not in (errno.ENOENT, errno.ENOTDIR) and unreadable is not None:
             log.warning("cannot read %s: %s", e.filename, e.strerror)
             unreadable.append(e.filename)
 
     for dirpath, dirnames, filenames in os.walk(root, onerror=failed, followlinks=False):
-        dirnames[:] = sorted((d for d in dirnames if not d.startswith(".")), key=natural_key)
+        dirnames[:] = sorted((d for d in dirnames if not skip_dir(d)), key=natural_key)
         audio = _audio_in(dirpath, filenames)
         beside, names = {dirpath: metadata.chapters_files(filenames)}, {dirpath: filenames}
 
@@ -202,9 +216,9 @@ def discover(root, unreadable=None):
                 sub_audio = _audio_in(sub, sub_names)
                 if sub_audio:
                     beside[sub], names[sub] = metadata.chapters_files(sub_names), sub_names
-                    disc_files += [os.path.join(sub, n) for n in sub_audio]
+                    disc_files += _within_reach([os.path.join(sub, n) for n in sub_audio])
                     dirnames.remove(d)
-        files = [os.path.join(dirpath, n) for n in audio]
+        files = _within_reach([os.path.join(dirpath, n) for n in audio])
         if not files and not disc_files:
             continue
 
@@ -345,13 +359,13 @@ def _readable(folder):
 
 
 def _inside(path, folder):
-    return path == folder or path.startswith(folder.rstrip("/") + "/")
+    return path == folder or inside(path, folder)
 
 
 def _same_ending(a, b):
     """How many of the last path components are equal."""
     n = 0
-    for x, y in zip(reversed(a.split("/")), reversed(b.split("/"))):
+    for x, y in zip(reversed(a.split(os.sep)), reversed(b.split(os.sep))):
         if x != y:
             break
         n += 1
@@ -437,7 +451,7 @@ def _another_book(old, new):
         guess = metadata.guess_from_path(path, root)
         if all((old[k] or "") in ("", guess.get(k)) for k in ("author", "narrator", "series", "year")):
             return False
-    names = os.path.relpath(path, root).split("/") if root and _inside(path, root) else [os.path.basename(path)]
+    names = os.path.relpath(path, root).split(os.sep) if root and _inside(path, root) else [os.path.basename(path)]
     # the file was called like the new title all along: the tags were wrong before
     return not any(_shared(w, _name_words(name)) == len(w) for w in now for name in names)
 
@@ -601,7 +615,7 @@ HALF_WRITTEN = "half_written"   # setting: {book id: [last played, its row]} fro
 def candidate_for(path, roots):
     """The Candidate (book) a file or folder opened from outside belongs to, or None."""
     path = os.path.realpath(path)
-    root = next((r for r in roots if path == r or path.startswith(r.rstrip("/") + "/")), None)
+    root = next((r for r in roots if _inside(path, r)), None)
     if os.path.isdir(path):
         found = discover(path)
         for c in found:
@@ -646,7 +660,7 @@ def open_book(db, path):
     if book:
         return _instead_of_a_gone_one(db, _changed_since(db, book, c), roots)
     data = build_book(c)
-    outside = not any(c.path.startswith(r.rstrip("/") + "/") for r in roots)
+    outside = not any(inside(c.path, r) for r in roots)
     if outside:
         data["root"] = OPENED_ROOT
     book_id = db.upsert_book(data)      # a hidden one with this path is back now
@@ -1038,7 +1052,8 @@ class Scanner(GObject.Object):
 
 
 class LibraryWatcher(GObject.Object):
-    """Recursive Gio.FileMonitor wrapper that emits a debounced 'changed' signal."""
+    """Watches library folders and emits a debounced 'changed' signal: a Gio.FileMonitor per folder,
+    on Windows one recursive watch per library folder (win/watch.py)."""
 
     __gsignals__ = {"changed": (GObject.SignalFlags.RUN_FIRST, None, ())}
     DEBOUNCE_MS = 2500
@@ -1054,13 +1069,25 @@ class LibraryWatcher(GObject.Object):
             m.cancel()
         self._monitors.clear()
         log.debug("watching %s", roots)
+        if IS_WINDOWS:
+            self._watch_trees(roots)
+            return
         for root in roots:
             for dirpath, dirnames, _ in os.walk(root):
-                dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+                dirnames[:] = [d for d in dirnames if not skip_dir(d)]
                 self._add(dirpath)
                 if len(self._monitors) >= self.MAX_DIRS:
                     log.warning("not watching more than %d folders", self.MAX_DIRS)
                     return
+
+    def _watch_trees(self, roots):
+        from .util import idle
+        from .win.watch import TreeWatch
+        for root in roots:
+            try:
+                self._monitors[root] = TreeWatch(root, lambda path: idle(self._schedule, path))
+            except OSError as e:
+                log.warning("cannot watch %s: %s", root, e)
 
     def _add(self, path):
         try:
@@ -1083,6 +1110,9 @@ class LibraryWatcher(GObject.Object):
             return
         if event in (Gio.FileMonitorEvent.CREATED, Gio.FileMonitorEvent.MOVED_IN) and os.path.isdir(file.get_path() or ""):
             self._add(file.get_path())
+        self._schedule()
+
+    def _schedule(self, _path=None):
         if self._timeout:
             GLib.source_remove(self._timeout)
         self._timeout = GLib.timeout_add(self.DEBOUNCE_MS, self._fire)

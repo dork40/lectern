@@ -3,7 +3,7 @@
 Lectern is written in Rust since 1.0.0, see the branch [`main`](https://github.com/dork40/lectern). This branch keeps the
 Python version going; both use the same library file.
 
-A calm audiobook player for Linux, built with GTK 4, libadwaita and GStreamer.
+A calm audiobook player for Linux and Windows, built with GTK 4, libadwaita and GStreamer.
 
 ![Library](docs/screenshots/library.png)
 
@@ -54,6 +54,47 @@ Other ways:
   ```
 
   `install.sh` wraps `makepkg -si`, which you can also run directly.
+
+## Windows
+
+> [!NOTE]
+> Lectern on Linux is written in Rust since 1.0.0. The Windows version is still this Python one: same look, same
+> library file. It gets fixes, but new things come to the Rust version first.
+
+1. Download `Lectern-<version>-windows-x64.zip` from the newest
+   [release](https://github.com/dork40/lectern/releases) that has one.
+2. Right-click it, choose *Extract All*, and put the `Lectern` folder where you like.
+3. Start `Lectern.exe` in it. Nothing else has to be installed.
+4. The first time, Windows says *Windows protected your PC* and *Unknown publisher*: click *More info*, then
+   *Run anyway*. The first start can take half a minute or longer, because Windows' virus protection checks
+   every file, and it may do so again after it has updated itself. If the window opens behind another one, Lectern
+   blinks in the taskbar. Otherwise it starts in about two seconds.
+
+The warning comes because the program isn't signed (a certificate costs money every year). Get it only from the
+release page above. If you'd rather not run an unsigned program, that is a fair choice. Where *Smart App Control*
+is on, Windows doesn't run unsigned programs at all.
+
+To update, replace the folder; your library is kept somewhere else (see the FAQ). To uninstall,
+delete the folder.
+
+It is the same app with the same look. What is different on Windows:
+
+| | |
+|---|---|
+| Media keys, volume flyout, lock screen | Work through Windows' own media controls; next/previous move by chapter |
+| Closing the window while a book plays | It goes on playing; click the Lectern icon in the notification area to get the window back |
+| Turning the screen off (<kbd>Ctrl</kbd>+<kbd>B</kbd>) | Screen only, not the keyboard light. Hidden on computers that go to sleep with their screen |
+| AirPlay | Linux only. Chromecast, Roku and DLNA are included |
+| Volume boost | The basic limiter: about +9 dB at most, instead of up to +19 dB |
+| *Open With* | Works; choose `Lectern.exe` yourself once, there is no installer that registers it |
+
+**What has been tested:** every change is tried on GitHub's Windows Server 2025 machines, where the
+finished program plays a made-up library without a sound card. The whole program was also tried by hand on a new
+Windows 11 (26H2) in a virtual machine: download, updating from an older version, sound, media keys, sleep timer,
+100, 125 and 150 % scaling. Casting to real devices, turning a real screen off, Windows 10 and an ordinary PC
+have **not** been tested yet. Known limits: Windows' media controls call the program *Unknown app*, and
+dragging the window to a screen edge and <kbd>Win</kbd>+<kbd>↑</kbd> did not snap it there; the maximise button and
+a double-click on the title bar work.
 
 ## Privacy & security
 
@@ -151,9 +192,15 @@ Without `swh-plugins` a basic soft limiter is used instead (about +9 dB at most)
 | Library, progress, settings (SQLite) | `~/.local/share/lectern/library.db` |
 | Cover cache | `~/.cache/lectern/covers/` |
 | Logs | `~/.local/state/lectern/lectern.log` |
+| All of it on Windows | `%LOCALAPPDATA%\Lectern` |
 
-**My TV isn't found when casting.** If a firewall blocks port 8765, Lectern notices and offers
+**My TV isn't found when casting.** On Windows, allow Lectern on private networks when Windows
+Firewall asks. On Linux, if a firewall blocks port 8765, Lectern notices and offers
 the fix. For AirPlay, make sure Avahi is running.
+
+**A book is missing on Windows.** Its path may be too long: Windows opens paths of 260 characters and more only if
+that is switched on. Shorten the names of the folders, or run this in PowerShell as administrator and start
+Lectern again: `Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem LongPathsEnabled 1`
 
 **I closed the window but it's still playing.** That's on purpose, so media keys keep working.
 Open Lectern again to get the window back.
@@ -166,6 +213,10 @@ LECTERN_DEBUG=1 python -m lectern   # verbose logging
 python -m pytest                    # tests
 ```
 
+On Windows, use an [MSYS2](https://www.msys2.org) UCRT64 shell with the packages listed in
+[`windows.yml`](.github/workflows/windows.yml); `packaging/windows/build.sh` makes the program folder
+and the zip.
+
 `scripts/make-sample-library.sh <dir>` makes a small synthetic library to try the app with.
 
 ## License
@@ -174,3 +225,6 @@ GPL-3.0-or-later
 
 In short: free to use, change and fork, without any warranty, and at your own risk.
 See the [disclaimer](DISCLAIMER.md).
+
+The Windows download also contains GTK, GStreamer, Python and other libraries; their licences and
+sources are listed in its `licenses` folder.

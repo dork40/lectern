@@ -7,6 +7,7 @@ Screen: per compositor
   * Hyprland: dpms off; mouse/key wake is switched on just for this, then the
     user's own setting is restored; wake is noticed by polling dpmsStatus
   * GNOME: Mutter's PowerSaveMode (wakes on input by itself)
+  * Windows: its own "monitor off" message (wakes on input by itself; see win/power.py)
   * KDE Plasma: PowerDevil's "Turn Off Screen" (wakes on input by itself)
 
 Also: an idle-time sleep inhibitor while audio plays (systemd-logind), so the
@@ -19,6 +20,8 @@ import shutil
 import subprocess
 
 from gi.repository import Gio, GLib, GObject
+
+from .paths import IS_WINDOWS
 
 log = logging.getLogger(__name__)
 
@@ -37,6 +40,9 @@ def _run(*args):
 class KeyboardBacklight:
     def __init__(self):
         self._saved = None
+        if IS_WINDOWS:          # no common way to reach it there
+            self.proxy, self.available = None, False
+            return
         try:
             self.proxy = Gio.DBusProxy.new_for_bus_sync(
                 Gio.BusType.SYSTEM, Gio.DBusProxyFlags.DO_NOT_LOAD_PROPERTIES, None,
@@ -168,6 +174,9 @@ class KdeScreen:
 def _detect_screen():
     desktop = os.environ.get("XDG_CURRENT_DESKTOP", "").lower()
     candidates = []
+    if IS_WINDOWS:
+        from .win.power import WindowsScreen
+        candidates.append(WindowsScreen)
     if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") and shutil.which("hyprctl"):
         candidates.append(HyprlandScreen)
     if "gnome" in desktop:
@@ -197,6 +206,11 @@ class ScreenControl(GObject.Object):
     @property
     def available(self):
         return self.screen is not None or self.keyboard.available
+
+    @property
+    def what(self):
+        """What the switches and tooltips say is turned off."""
+        return "Screen" if IS_WINDOWS else "Screen and Keyboard Light"
 
     def turn_off(self):
         if self.off or not self.available:

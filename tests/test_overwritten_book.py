@@ -20,7 +20,7 @@ NEW = ("Summer Fields", "John Smith", 2000)
 def fake(lib, monkeypatch):  # noqa: F811
     """Files that say what is in them: title|author|seconds|album. An empty one can't be read (yet)."""
     def read(path):
-        title, author, seconds, album = (open(path).read().strip() or "||0|").split("|")
+        title, author, seconds, album = (open(path, encoding="utf-8").read().strip() or "||0|").split("|")
         tags = {"title": title, "artist": author, "album": album}
         return FileInfo(path=str(path), duration=float(seconds), tags={k: v for k, v in tags.items() if v})
     monkeypatch.setattr(metadata, "read_file", read)
@@ -29,7 +29,7 @@ def fake(lib, monkeypatch):  # noqa: F811
 
 def write(path, title, author, seconds, album="", size=None):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(f"{title}|{author}|{seconds}|{album}".ljust(size or 200 + int(seconds)))
+    path.write_text(f"{title}|{author}|{seconds}|{album}".ljust(size or 200 + int(seconds)), "utf-8")
 
 
 def write_folder(folder, title, author, seconds, numbers=(1, 2, 3)):

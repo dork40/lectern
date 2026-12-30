@@ -44,23 +44,32 @@
   </keywords>
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/dork40/lectern/v0.10.1/docs/screenshots/library.png</image>
+      <image>https://raw.githubusercontent.com/dork40/lectern/v0.10.2/docs/screenshots/library.png</image>
       <caption>Your library, with covers found automatically</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/dork40/lectern/v0.10.1/docs/screenshots/now-playing.png</image>
+      <image>https://raw.githubusercontent.com/dork40/lectern/v0.10.2/docs/screenshots/now-playing.png</image>
       <caption>Now playing</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/dork40/lectern/v0.10.1/docs/screenshots/book.png</image>
+      <image>https://raw.githubusercontent.com/dork40/lectern/v0.10.2/docs/screenshots/book.png</image>
       <caption>A book's chapters and bookmarks</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/dork40/lectern/v0.10.1/docs/screenshots/sleep-timer.png</image>
+      <image>https://raw.githubusercontent.com/dork40/lectern/v0.10.2/docs/screenshots/sleep-timer.png</image>
       <caption>Sleep timer</caption>
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.10.2" date="2026-12-29">
+      <description>
+        <ul>
+          <li>A different book saved over an old one's file starts from the beginning, and the old book's place comes back when its file does</li>
+          <li>Books that swap names, or get another book's old name, keep their own places</li>
+          <li>A replaced cover shows up right away, also in the desktop's player display and on AirPlay devices</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.10.1" date="2026-12-28">
       <description>
         <ul>

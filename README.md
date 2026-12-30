@@ -76,6 +76,12 @@ Other ways:
 
   `install.sh` wraps `makepkg -si`, which you can also run directly.
 
+## Windows
+
+There is a [download for Windows](https://github.com/dork40/lectern/releases/tag/v0.10.2-windows) (64-bit). It is the Python
+version, 0.10.2: the same look, but new things come to the Rust version first. Unpack the zip and start `Lectern.exe`. The program isn't
+signed, so Windows warns the first time: click *More info*, then *Run anyway*.
+
 ## Privacy & security
 
 - **Your library stays on your computer.** No account, no analytics. Progress, bookmarks and

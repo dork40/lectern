@@ -337,6 +337,8 @@ class LibraryPage(Adw.NavigationPage):
         app.player.connect("position-changed", self._on_position)
         app.sleep.connect("changed", lambda *_: self._sync_title())
         self.connect("map", self._sync_progress)
+        self.connect("map", lambda *_: self._hold_still())
+        self._still = 0
         self.reload()
 
     # ----------------------------------------------------------- building
@@ -383,10 +385,21 @@ class LibraryPage(Adw.NavigationPage):
         next message, and a message with the focus never goes away."""
         focus = self.window.get_focus()
         if focus is not None and not focus.get_mapped() and focus.is_ancestor(self.stack):
-            viewport = self.scroller.get_child()
-            viewport.set_scroll_to_focus(False)      # nobody pressed a key: the page stays where it is
             self.scroller.child_focus(Gtk.DirectionType.TAB_FORWARD)
+
+    def _hold_still(self):
+        """The focus finds a new place when the window opens and when books are built again. Nobody pressed a
+        key then, so the page doesn't scroll there. (It used to start scrolled down a bit.)"""
+        viewport = self.scroller.get_child()
+        viewport.set_scroll_to_focus(False)
+        if self._still:
+            GLib.source_remove(self._still)
+
+        def follow_again():
+            self._still = 0
             viewport.set_scroll_to_focus(True)
+            return GLib.SOURCE_REMOVE
+        self._still = GLib.timeout_add(1000, follow_again)
 
     def _set_wide(self, wide):
         if wide != self.wide:
@@ -425,6 +438,7 @@ class LibraryPage(Adw.NavigationPage):
         return sorted(books, key=key, reverse=reverse)
 
     def rebuild(self):
+        self._hold_still()
         self._widgets.clear()
         child = self.content.get_first_child()
         while child:

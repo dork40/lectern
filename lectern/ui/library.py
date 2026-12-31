@@ -157,7 +157,7 @@ class HeroCard(Gtk.Box):
         self.append(info)
         self.play = Gtk.Button(icon_name="media-playback-start-symbolic", valign=Gtk.Align.CENTER,
                                css_classes=["circular", "suggested-action", "hero-play"], tooltip_text="Resume")
-        self.play.connect("clicked", lambda *_: app.play_book(self.book))
+        self.play.connect("clicked", self._on_play)
         self.append(self.play)
         self.update(book)
 
@@ -165,8 +165,19 @@ class HeroCard(Gtk.Box):
         self.book = book
         set_fraction(self.progress, book.progress)
         self.left.set_label(time_left_text(book))
-        playing = self.app.player.book and self.app.player.book.id == book.id and self.app.player.playing
+        playing = self._is_playing()
         set_icon(self.play, "media-playback-pause-symbolic" if playing else "media-playback-start-symbolic")
+        self.play.set_tooltip_text("Pause" if playing else "Resume")
+
+    def _is_playing(self):
+        player = self.app.player
+        return bool(player.book and player.book.id == self.book.id and player.playing)
+
+    def _on_play(self, _btn):
+        if self._is_playing():
+            self.app.player.pause()
+        else:
+            self.app.play_book(self.book)
 
 
 class SmallCard(Gtk.Button):
